@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase, Team, TournamentCategory } from '../lib/supabase';
+import { removeReplacedTeamPlayers } from '../lib/removeReplacedTeamPlayers';
 import { X, Trash2 } from 'lucide-react';
 import { useI18n } from '../lib/i18nContext';
 
@@ -102,6 +103,9 @@ export default function EditTeamModal({ team, tournamentId, onClose, onSuccess }
     }
 
     try {
+      const oldPlayer1Id = team.player1_id;
+      const oldPlayer2Id = team.player2_id;
+
       console.log('[EDIT-TEAM] Updating team:', {
         id: team.id,
         name: teamName,
@@ -127,6 +131,12 @@ export default function EditTeamModal({ team, tournamentId, onClose, onSuccess }
         setError(updateError.message);
         setLoading(false);
       } else {
+        // HUB-126: ao trocar parceiro, remover o `players` antigo se ficou órfão
+        await removeReplacedTeamPlayers({
+          tournamentId,
+          replacedPlayerIds: [oldPlayer1Id, oldPlayer2Id],
+          keptPlayerIds: [player1Id, player2Id],
+        });
         console.log('[EDIT-TEAM] Team updated successfully, calling onSuccess');
         onSuccess();
       }
