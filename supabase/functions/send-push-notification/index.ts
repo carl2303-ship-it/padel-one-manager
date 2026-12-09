@@ -164,7 +164,7 @@ async function sendWebPush(
     const jwtPayload = uint8ArrayToBase64Url(encoder.encode(JSON.stringify({
       aud: audience,
       exp: exp,
-      sub: 'mailto:notifications@padeltournaments.app',
+      sub: 'mailto:info@padel1.app',
     })));
 
     const vapidPrivateKeyBytes = urlBase64ToUint8Array(vapidPrivateKey);

@@ -390,10 +390,17 @@ export default function AuthForm({ onSuccess, hqEntry = false }: AuthFormProps) 
             </form>
           )}
 
-          {hq && (
+          {hq ? (
             <p className="mt-6 text-center text-xs text-gray-500">
               <a href={typeof window !== 'undefined' ? window.location.pathname : '/'} className={linkClass}>
                 Entrar na app Manager (gestores de clube)
+              </a>
+            </p>
+          ) : (
+            <p className="mt-6 text-center text-sm text-slate-600">
+              Ainda não tem conta?{' '}
+              <a href="mailto:info@padel1.app" className={`${linkClass} font-medium`}>
+                Contacte-nos (info@padel1.app)
               </a>
             </p>
           )}

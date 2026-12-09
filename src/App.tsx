@@ -322,7 +322,7 @@ function App() {
     }
 
     if (ownedClub?.status === 'suspended') {
-      setLicenseMessage('O acesso do seu clube foi suspenso. Contacte o suporte Padel One.');
+      setLicenseMessage('O acesso do seu clube foi suspenso. Contacte o suporte Padel One (info@padel1.app).');
       setNeedsLicense(true);
       setCheckingPermissions(false);
       return;
@@ -659,7 +659,10 @@ function App() {
               </button>
 
               <p className="text-center text-xs text-gray-400 mt-4">
-                Não tem uma chave? Contacte o suporte Padel One.
+                Não tem uma chave? Contacte o suporte Padel One:{' '}
+                <a href="mailto:info@padel1.app" className="text-blue-600 hover:text-blue-700 font-medium">
+                  info@padel1.app
+                </a>
               </p>
             </>
           )}
@@ -685,7 +688,10 @@ function App() {
           <h2 className="text-xl font-bold text-gray-900 mb-2">Sem módulos ativos</h2>
           <p className="text-sm text-gray-500 mb-6">
             Não tem módulos ativos para este clube.
-            Contacte o suporte Padel One para ativar.
+            Contacte o suporte Padel One para ativar:{' '}
+            <a href="mailto:info@padel1.app" className="text-blue-600 hover:text-blue-700 font-medium">
+              info@padel1.app
+            </a>
           </p>
           <button
             onClick={handleSignOut}
@@ -713,7 +719,11 @@ function App() {
           <h2 className="text-xl font-bold text-gray-900 mb-2">Manager Lite não ativo</h2>
           <p className="text-sm text-gray-500 mb-6">
             A sua conta ainda não tem o pack Torneios (Manager Lite).
-            Contacte o suporte Padel One ou use a Tour para torneios.
+            Contacte o suporte Padel One (
+            <a href="mailto:info@padel1.app" className="text-blue-600 hover:text-blue-700 font-medium">
+              info@padel1.app
+            </a>
+            ) ou use a Tour para torneios.
           </p>
           <a
             href={TOUR_APP_URL}
