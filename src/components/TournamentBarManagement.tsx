@@ -274,6 +274,7 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
                 {selected.players.length === 0 ? (
                   <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum jogador inscrito</p>
                 ) : (
+                  <>
                   <div className="space-y-2">
                     {selected.players.map(player => (
                       <div
@@ -348,6 +349,41 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
                       </div>
                     ))}
                   </div>
+                  <div className="mt-4 pt-3 border-t border-gray-200 space-y-1.5 text-sm">
+                    <div className="flex items-center justify-between">
+                      <span className="text-gray-600">
+                        Total Pagos:{' '}
+                        {selected.players.filter(p => p.payment_status === 'paid').length}/
+                        {selected.players.filter(p => p.payment_status !== 'exempt').length}
+                      </span>
+                      <span className="font-bold text-gray-900">
+                        Total:{' '}
+                        {selected.players
+                          .filter(p => p.payment_status === 'paid')
+                          .reduce((sum, p) => sum + (p.final_price || 0), 0)
+                          .toFixed(2)}€
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-green-700">
+                      <span className="font-medium">Total Cash</span>
+                      <span className="font-bold">
+                        {selected.players
+                          .filter(p => p.payment_status === 'paid' && p.payment_method === 'cash')
+                          .reduce((sum, p) => sum + (p.final_price || 0), 0)
+                          .toFixed(2)}€
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-blue-700">
+                      <span className="font-medium">Total Cartão</span>
+                      <span className="font-bold">
+                        {selected.players
+                          .filter(p => p.payment_status === 'paid' && p.payment_method === 'card')
+                          .reduce((sum, p) => sum + (p.final_price || 0), 0)
+                          .toFixed(2)}€
+                      </span>
+                    </div>
+                  </div>
+                  </>
                 )}
               </div>
 

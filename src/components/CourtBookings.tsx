@@ -3511,6 +3511,26 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
                         .toFixed(2)}€
                     </span>
                   </div>
+                  <div className="mt-2 space-y-1 text-sm">
+                    <div className="flex items-center justify-between text-green-700">
+                      <span className="font-medium">Total Cash</span>
+                      <span className="font-bold">
+                        {selectedTournament.players
+                          .filter(p => p.payment_status === 'paid' && p.payment_method === 'cash')
+                          .reduce((sum, p) => sum + p.final_price, 0)
+                          .toFixed(2)}€
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-blue-700">
+                      <span className="font-medium">Total Cartão</span>
+                      <span className="font-bold">
+                        {selectedTournament.players
+                          .filter(p => p.payment_status === 'paid' && p.payment_method === 'card')
+                          .reduce((sum, p) => sum + p.final_price, 0)
+                          .toFixed(2)}€
+                      </span>
+                    </div>
+                  </div>
                   <div className="w-full bg-gray-200 rounded-full h-2 mt-2">
                     <div
                       className="bg-green-500 h-2 rounded-full transition-all"
