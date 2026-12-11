@@ -3,6 +3,8 @@
 export interface TournamentPrintPlayer {
   name: string;
   phone_number?: string | null;
+  /** Club member — marked with * on the print checklist (different price). */
+  is_member?: boolean;
 }
 
 function escapeHtml(value: string): string {
@@ -29,14 +31,17 @@ export function printTournamentPlayerChecklist(options: {
   const { tournamentName, dateLabel, players } = options;
   const sorted = sortPlayersAlphabetically(players);
 
+  const hasMembers = sorted.some(p => p.is_member);
+
   const rows = sorted
     .map((player, index) => {
       const name = escapeHtml(player.name || '—');
+      const memberMark = player.is_member ? ' <span class="member-mark">*</span>' : '';
       const phone = escapeHtml(player.phone_number || '—');
       return `
         <tr>
           <td class="num">${index + 1}</td>
-          <td class="name">${name}</td>
+          <td class="name">${name}${memberMark}</td>
           <td class="phone">${phone}</td>
           <td class="check"><span class="box"></span></td>
           <td class="check"><span class="box"></span></td>
@@ -93,10 +98,17 @@ export function printTournamentPlayerChecklist(options: {
     .subtitle {
       font-size: 10pt;
       color: #444;
-      margin-bottom: 14px;
+      margin-bottom: ${hasMembers ? '4px' : '12px'};
+      ${hasMembers ? '' : 'padding-bottom: 8px; border-bottom: 1.5pt solid #111;'}
+    }
+    .legend {
+      font-size: 10pt;
+      color: #111;
+      margin-bottom: 12px;
       padding-bottom: 8px;
       border-bottom: 1.5pt solid #111;
     }
+    .member-mark { font-weight: 700; }
     table {
       width: 100%;
       border-collapse: collapse;
@@ -132,6 +144,7 @@ export function printTournamentPlayerChecklist(options: {
 <body>
   <h1>${escapeHtml(tournamentName)}</h1>
   <p class="subtitle">${escapeHtml(subtitleParts.join(' · '))}</p>
+  ${hasMembers ? '<p class="legend">* = membro</p>' : ''}
   <table>
     <thead>
       <tr>
