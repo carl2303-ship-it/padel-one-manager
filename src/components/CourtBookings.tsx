@@ -24,9 +24,11 @@ import {
   TrendingUp,
   UserCheck,
   CreditCard,
-  Banknote
+  Banknote,
+  Printer
 } from 'lucide-react';
 import { normalizePhone } from '../lib/phoneUtils';
+import { printTournamentPlayerChecklist } from '../lib/tournamentPlayerListPrint';
 
 interface CourtSlotConfig {
   time: string;
@@ -3388,10 +3390,28 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
 
               {/* Players List */}
               <div>
-                <h4 className="text-base font-semibold text-gray-900 mb-3 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-gray-600" />
-                  Jogadores Inscritos ({selectedTournament.players.length})
-                </h4>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <h4 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-gray-600" />
+                    Jogadores Inscritos ({selectedTournament.players.length})
+                  </h4>
+                  {selectedTournament.players.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTournamentPlayerChecklist({
+                          tournamentName: selectedTournament.name,
+                          dateLabel: `${selectedTournament.start_date} - ${selectedTournament.end_date}`,
+                          players: selectedTournament.players,
+                        })
+                      }
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Imprimir
+                    </button>
+                  )}
+                </div>
 
                 {selectedTournament.players.length === 0 ? (
                   <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum jogador inscrito</p>

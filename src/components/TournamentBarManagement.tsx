@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Banknote, Check, Clock, CreditCard, Trophy, Users, X } from 'lucide-react';
+import { Banknote, Check, Clock, CreditCard, Printer, Trophy, Users, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
 import {
@@ -11,6 +11,7 @@ import {
   type TournamentPaymentMethod,
   type TournamentPlayerInfo,
 } from '../lib/tournamentBarUtils';
+import { printTournamentPlayerChecklist } from '../lib/tournamentPlayerListPrint';
 
 interface TournamentBarManagementProps {
   staffClubOwnerId?: string | null;
@@ -266,10 +267,32 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
               </div>
 
               <div>
-                <h3 className="text-base font-semibold text-gray-900 mb-3 flex items-center gap-2">
-                  <Users className="w-5 h-5 text-gray-600" />
-                  Jogadores Inscritos ({selected.players.length})
-                </h3>
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <h3 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                    <Users className="w-5 h-5 text-gray-600" />
+                    Jogadores Inscritos ({selected.players.length})
+                  </h3>
+                  {selected.players.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        printTournamentPlayerChecklist({
+                          tournamentName: selected.name,
+                          dateLabel: `${formatDate(selected.start_date)}${
+                            selected.end_date !== selected.start_date
+                              ? ` — ${formatDate(selected.end_date)}`
+                              : ''
+                          }`,
+                          players: selected.players,
+                        })
+                      }
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg transition"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      Imprimir
+                    </button>
+                  )}
+                </div>
 
                 {selected.players.length === 0 ? (
                   <p className="text-sm text-gray-400 italic py-4 text-center">Nenhum jogador inscrito</p>
