@@ -1693,8 +1693,8 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
         p_player_phone: phoneForTx,
         p_transaction_type: 'tournament',
         p_amount: player.final_price || 0,
-        p_reference_id: selectedTournament.id,
-        p_reference_type: 'tournament',
+        p_reference_id: player.id,
+        p_reference_type: 'tournament_player',
         p_notes: `Torneio: ${selectedTournament.name}${player.category_name ? ' - ' + player.category_name : ''}`
       };
       if (playerAccountId) rpcParams.p_player_account_id = playerAccountId;
@@ -1706,8 +1706,8 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
     } else {
       const { error: delError } = await supabase.rpc('delete_player_transaction', {
         p_club_owner_id: effectiveUserId,
-        p_reference_id: selectedTournament.id,
-        p_reference_type: 'tournament',
+        p_reference_id: player.id,
+        p_reference_type: 'tournament_player',
         p_player_name: player.name
       });
       if (delError) {

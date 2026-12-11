@@ -8,7 +8,10 @@ export interface TournamentPlayerInfo {
   email: string | null;
   player_account_id: string | null;
   payment_status: string;
+  category_id: string | null;
   category_name: string | null;
+  team_id: string | null;
+  team_name: string | null;
   is_member: boolean;
   is_staff: boolean;
   plan_name: string | null;
@@ -149,6 +152,22 @@ export async function loadTournamentDetails(
     .eq('tournament_id', tournamentId)
     .order('name');
 
+  const { data: teams } = await supabase
+    .from('teams')
+    .select('id, name, category_id, player1_id, player2_id')
+    .eq('tournament_id', tournamentId);
+
+  const teamByPlayerId = new Map<string, { id: string; name: string; category_id: string | null }>();
+  (teams || []).forEach((tm) => {
+    const info = {
+      id: tm.id as string,
+      name: (tm.name as string) || '',
+      category_id: (tm.category_id as string) || null,
+    };
+    if (tm.player1_id) teamByPlayerId.set(tm.player1_id as string, info);
+    if (tm.player2_id) teamByPlayerId.set(tm.player2_id as string, info);
+  });
+
   let categories: Array<Record<string, unknown>> | null = null;
   const { data: fullCategories, error: catError } = await supabase
     .from('tournament_categories')
@@ -199,7 +218,10 @@ export async function loadTournamentDetails(
     const tournamentDiscountPercent = memberInfo?.tournamentDiscount || 0;
     const isStaff = isMember && planName ? planName.toLowerCase().includes('staff') : false;
 
-    const category = p.category_id ? categoryMap.get(p.category_id) : null;
+    const team = teamByPlayerId.get(p.id);
+    // Prefer team category for pricing when player is on a team (dual-cat rows).
+    const effectiveCategoryId = team?.category_id || p.category_id || null;
+    const category = effectiveCategoryId ? categoryMap.get(effectiveCategoryId) : null;
     const catRegFee = Number(category?.registration_fee) || 0;
     const catMemberPrice = Number(category?.member_price) || 0;
     const catNonMemberPrice = Number(category?.non_member_price) || 0;
@@ -229,7 +251,10 @@ export async function loadTournamentDetails(
       email: p.email,
       player_account_id: (p as { player_account_id?: string | null }).player_account_id || null,
       payment_status: isStaff ? 'exempt' : (p.payment_status || 'pending'),
+      category_id: effectiveCategoryId,
       category_name: (category?.name as string) || null,
+      team_id: team?.id || null,
+      team_name: team?.name?.trim() || null,
       is_member: isMember,
       is_staff: isStaff,
       plan_name: planName,
@@ -250,7 +275,11 @@ export async function loadTournamentDetails(
     non_member_price: tournament.non_member_price as number | null,
     allow_club_payment: !!(tournament.allow_club_payment),
     club_id: (tournament.club_id as string) || null,
-    players: playerInfos,
+    players: playerInfos.sort((a, b) => {
+      const byName = a.name.localeCompare(b.name, 'pt');
+      if (byName !== 0) return byName;
+      return (a.category_name || '').localeCompare(b.category_name || '', 'pt');
+    }),
   };
 }
 

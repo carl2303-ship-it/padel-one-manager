@@ -221,10 +221,11 @@ export default function AddTeamModal({ tournamentId, onClose, onSuccess }: AddTe
         return;
       }
 
-      const conflicts = await findTeamsUsingPlayerIds(tournamentId, [
-        finalPlayer1Id,
-        finalPlayer2Id,
-      ]);
+      const conflicts = await findTeamsUsingPlayerIds(
+        tournamentId,
+        [finalPlayer1Id, finalPlayer2Id],
+        { categoryId: categoryId || null, sameCategoryOnly: true }
+      );
       if (conflicts.length > 0) {
         setError(alreadyRegisteredTeamMessage(conflicts));
         setLoading(false);

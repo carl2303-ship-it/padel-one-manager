@@ -120,7 +120,11 @@ export default function EditTeamModal({ team, tournamentId, onClose, onSuccess }
       const conflicts = await findTeamsUsingPlayerIds(
         tournamentId,
         [player1Id, player2Id],
-        { excludeTeamId: team.id }
+        {
+          excludeTeamId: team.id,
+          categoryId: categoryId || null,
+          sameCategoryOnly: true,
+        }
       );
       if (conflicts.length > 0) {
         setError(alreadyRegisteredTeamMessage(conflicts));

@@ -526,7 +526,10 @@ export default function RegistrationLanding({ tournament, onClose }: Registratio
           normalizePhone(formData.player1Phone),
           normalizePhone(formData.player2Phone),
         ].filter(Boolean);
-        const existingTeamReg = await findTeamsUsingPhones(tournament.id, phonesToCheck);
+        const existingTeamReg = await findTeamsUsingPhones(tournament.id, phonesToCheck, {
+          categoryId: formData.categoryId || null,
+          sameCategoryOnly: true,
+        });
         if (existingTeamReg.length > 0) {
           setError(alreadyRegisteredTeamMessage(existingTeamReg));
           setLoading(false);

@@ -86,23 +86,24 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
       const phoneForTx = player.phone_number || 'unknown';
 
       if (newStatus === 'paid') {
+        // reference_id = players.id so dual-category (same name, 2 rows) = 2 ledger lines
         const rpcParams: Record<string, unknown> = {
           p_club_owner_id: effectiveUserId,
           p_player_name: player.name,
           p_player_phone: phoneForTx,
           p_transaction_type: 'tournament',
           p_amount: player.final_price || 0,
-          p_reference_id: selected.id,
-          p_reference_type: 'tournament',
-          p_notes: `Torneio: ${selected.name}${player.category_name ? ' - ' + player.category_name : ''}`,
+          p_reference_id: player.id,
+          p_reference_type: 'tournament_player',
+          p_notes: `Torneio: ${selected.name}${player.category_name ? ' - ' + player.category_name : ''}${player.team_name ? ' · ' + player.team_name : ''}`,
         };
         if (playerAccountId) rpcParams.p_player_account_id = playerAccountId;
         await supabase.rpc('insert_player_transaction', rpcParams);
       } else {
         await supabase.rpc('delete_player_transaction', {
           p_club_owner_id: effectiveUserId,
-          p_reference_id: selected.id,
-          p_reference_type: 'tournament',
+          p_reference_id: player.id,
+          p_reference_type: 'tournament_player',
           p_player_name: player.name,
           p_player_phone: phoneForTx === 'unknown' ? null : phoneForTx,
         });
@@ -220,19 +221,28 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
             </div>
 
             <div className="overflow-y-auto flex-1 p-5 space-y-5">
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-amber-50 rounded-xl p-3 text-center">
                   <p className="text-xs text-amber-700">Estado</p>
                   <p className="text-sm font-bold text-amber-900 capitalize">{selected.status}</p>
                 </div>
                 <div className="bg-blue-50 rounded-xl p-3 text-center">
-                  <p className="text-xs text-blue-700">Inscritos</p>
+                  <p className="text-xs text-blue-700">Linhas</p>
                   <p className="text-sm font-bold text-blue-900">{selected.players.length}</p>
                 </div>
                 <div className="bg-green-50 rounded-xl p-3 text-center">
                   <p className="text-xs text-green-700">Pagos</p>
                   <p className="text-sm font-bold text-green-900">
                     {selected.players.filter(p => p.payment_status === 'paid').length}
+                  </p>
+                </div>
+                <div className="bg-rose-50 rounded-xl p-3 text-center">
+                  <p className="text-xs text-rose-700">A cobrar</p>
+                  <p className="text-sm font-bold text-rose-900">
+                    {selected.players
+                      .filter(p => p.payment_status === 'pending')
+                      .reduce((sum, p) => sum + (p.final_price || 0), 0)
+                      .toFixed(2)}€
                   </p>
                 </div>
               </div>
@@ -269,6 +279,11 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
                             {player.category_name && (
                               <span className="text-[10px] font-medium text-purple-700 bg-purple-100 px-1.5 py-0.5 rounded-full">
                                 {player.category_name}
+                              </span>
+                            )}
+                            {player.team_name && (
+                              <span className="text-[10px] font-medium text-slate-600 bg-slate-100 px-1.5 py-0.5 rounded-full truncate max-w-[9rem]">
+                                {player.team_name}
                               </span>
                             )}
                           </div>
