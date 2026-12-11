@@ -1,6 +1,10 @@
 import { useState, useEffect } from 'react';
 import { supabase, Team, TournamentCategory } from '../lib/supabase';
 import { removeReplacedTeamPlayers } from '../lib/removeReplacedTeamPlayers';
+import {
+  alreadyRegisteredTeamMessage,
+  findTeamsUsingPlayerIds,
+} from '../lib/teamRegistrationGuards';
 import { X, Trash2 } from 'lucide-react';
 import { useI18n } from '../lib/i18nContext';
 
@@ -106,9 +110,27 @@ export default function EditTeamModal({ team, tournamentId, onClose, onSuccess }
       const oldPlayer1Id = team.player1_id;
       const oldPlayer2Id = team.player2_id;
 
+      const trimmedTeamName = teamName.trim();
+      if (!trimmedTeamName) {
+        setError(t.team.bothPlayersRequired);
+        setLoading(false);
+        return;
+      }
+
+      const conflicts = await findTeamsUsingPlayerIds(
+        tournamentId,
+        [player1Id, player2Id],
+        { excludeTeamId: team.id }
+      );
+      if (conflicts.length > 0) {
+        setError(alreadyRegisteredTeamMessage(conflicts));
+        setLoading(false);
+        return;
+      }
+
       console.log('[EDIT-TEAM] Updating team:', {
         id: team.id,
-        name: teamName,
+        name: trimmedTeamName,
         player1_id: player1Id,
         player2_id: player2Id
       });
@@ -116,7 +138,7 @@ export default function EditTeamModal({ team, tournamentId, onClose, onSuccess }
       const { data, error: updateError } = await supabase
         .from('teams')
         .update({
-          name: teamName,
+          name: trimmedTeamName,
           seed: seed === '' ? null : seed,
           category_id: categoryId || null,
           player1_id: player1Id,

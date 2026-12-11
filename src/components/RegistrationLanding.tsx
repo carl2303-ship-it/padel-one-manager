@@ -4,6 +4,10 @@ import { useI18n } from '../lib/i18nContext';
 import { useAuth } from '../lib/authContext';
 import { useCustomLogo } from '../lib/useCustomLogo';
 import { normalizePhone } from '../lib/phoneUtils';
+import {
+  alreadyRegisteredTeamMessage,
+  findTeamsUsingPhones,
+} from '../lib/teamRegistrationGuards';
 import { Trophy, Calendar, Users, MapPin, Clock, CheckCircle, CreditCard, User, LogIn, ArrowRight, Phone, ChevronDown } from 'lucide-react';
 
 const sendWelcomeEmail = async (
@@ -517,6 +521,19 @@ export default function RegistrationLanding({ tournament, onClose }: Registratio
         return;
       }
 
+      if (!isIndividualFormat()) {
+        const phonesToCheck = [
+          normalizePhone(formData.player1Phone),
+          normalizePhone(formData.player2Phone),
+        ].filter(Boolean);
+        const existingTeamReg = await findTeamsUsingPhones(tournament.id, phonesToCheck);
+        if (existingTeamReg.length > 0) {
+          setError(alreadyRegisteredTeamMessage(existingTeamReg));
+          setLoading(false);
+          return;
+        }
+      }
+
       const player1Result = await createOrGetPlayerAccount(
         formData.player1Name,
         formData.player1Email,
@@ -665,7 +682,7 @@ export default function RegistrationLanding({ tournament, onClose }: Registratio
           .insert([
             {
               tournament_id: tournament.id,
-              name: formData.teamName,
+              name: formData.teamName.trim(),
               seed: registeredTeamsCount + 1,
               player1_id: players[0].id,
               player2_id: players[1].id,
