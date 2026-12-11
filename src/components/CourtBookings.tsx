@@ -23,7 +23,8 @@ import {
   AlertCircle,
   TrendingUp,
   UserCheck,
-  CreditCard
+  CreditCard,
+  Banknote
 } from 'lucide-react';
 import { normalizePhone } from '../lib/phoneUtils';
 
@@ -205,12 +206,14 @@ interface TournamentPlayerInfo {
   phone_number: string | null;
   email: string | null;
   payment_status: string;
+  payment_method: 'cash' | 'card' | null;
   category_name: string | null;
   is_member: boolean;
   is_staff: boolean;
   plan_name: string | null;
   discount_percent: number;
   final_price: number;
+  player_account_id?: string | null;
 }
 
 interface MemberMatch {
@@ -413,6 +416,7 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
   const [dragOverSlot, setDragOverSlot] = useState<{ courtId: string; time: string } | null>(null);
   const [selectedOpenGame, setSelectedOpenGame] = useState<OpenGame | null>(null);
   const [selectedTournament, setSelectedTournament] = useState<TournamentDetails | null>(null);
+  const [tournamentPaymentChoicePlayer, setTournamentPaymentChoicePlayer] = useState<TournamentPlayerInfo | null>(null);
   const [tournamentSummaries, setTournamentSummaries] = useState<Map<string, { playerCount: number; paidCount: number; playerNames: string[] }>>(new Map());
 
   const emptyPlayer: PlayerData = { name: '', phone: '', isMember: false, discount: 0, planName: '' };
@@ -1481,24 +1485,37 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
       const matchingBooking = bookings.find(b => b.tournament_id === tournamentId);
       if (matchingBooking) {
         // Fetch players directly - they may be accessible even if tournament isn't
-        const { data: fallbackPlayers } = await supabase
+        let fallbackPlayers: any[] | null = null;
+        const { data: fbWithMethod, error: fbMethodErr } = await supabase
           .from('players')
-          .select('id, name, phone_number, email, payment_status, category_id')
+          .select('id, name, phone_number, email, payment_status, payment_method, category_id, player_account_id')
           .eq('tournament_id', tournamentId)
           .order('name');
+        if (fbMethodErr?.code === '42703') {
+          const { data: fbBasic } = await supabase
+            .from('players')
+            .select('id, name, phone_number, email, payment_status, category_id, player_account_id')
+            .eq('tournament_id', tournamentId)
+            .order('name');
+          fallbackPlayers = (fbBasic || []).map(p => ({ ...p, payment_method: null }));
+        } else {
+          fallbackPlayers = fbWithMethod;
+        }
 
-        const playerInfos: TournamentPlayerInfo[] = (fallbackPlayers || []).map(p => ({
+        const playerInfos: TournamentPlayerInfo[] = (fallbackPlayers || []).map((p: any) => ({
           id: p.id,
           name: p.name,
           phone_number: p.phone_number,
           email: p.email,
           payment_status: p.payment_status || 'pending',
+          payment_method: p.payment_method === 'cash' || p.payment_method === 'card' ? p.payment_method : null,
           category_name: null,
           is_member: false,
           is_staff: false,
           plan_name: null,
           discount_percent: 0,
           final_price: 0,
+          player_account_id: p.player_account_id || null,
         }));
 
         setSelectedTournament({
@@ -1523,11 +1540,23 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
     }
 
     // 2. Fetch all players in this tournament
-    const { data: players } = await supabase
+    let players: any[] | null = null;
+    const { data: playersWithMethod, error: playersMethodError } = await supabase
       .from('players')
-      .select('id, name, phone_number, email, payment_status, category_id')
+      .select('id, name, phone_number, email, payment_status, payment_method, category_id, player_account_id')
       .eq('tournament_id', tournamentId)
       .order('name');
+
+    if (playersMethodError?.code === '42703') {
+      const { data: playersBasic } = await supabase
+        .from('players')
+        .select('id, name, phone_number, email, payment_status, category_id, player_account_id')
+        .eq('tournament_id', tournamentId)
+        .order('name');
+      players = (playersBasic || []).map(p => ({ ...p, payment_method: null }));
+    } else {
+      players = playersWithMethod;
+    }
 
     // 3. Fetch categories for this tournament (with fallback for missing columns)
     let categories: any[] | null = null;
@@ -1638,18 +1667,23 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
 
       console.log(`[Tournament] Player "${p.name}": isMember=${isMember}, isStaff=${isStaff}, plan=${planName}, basePrice=${basePrice}, finalPrice=${finalPrice}, tournDiscount=${tournamentDiscountPercent}%, catMemberPrice=${catMemberPrice}, tournMemberPrice=${tournMemberPrice}, regFee=${tournRegFee}`);
 
+      const rawMethod = p.payment_method;
+      const paymentMethod = rawMethod === 'cash' || rawMethod === 'card' ? rawMethod : null;
+
       return {
         id: p.id,
         name: p.name,
         phone_number: p.phone_number,
         email: p.email,
         payment_status: isStaff ? 'exempt' : (p.payment_status || 'pending'),
+        payment_method: isStaff ? null : paymentMethod,
         category_name: categoryName,
         is_member: isMember,
         is_staff: isStaff,
         plan_name: planName,
         discount_percent: tournamentDiscountPercent,
         final_price: Math.round(finalPrice * 100) / 100,
+        player_account_id: p.player_account_id || null,
       };
     });
 
@@ -1663,17 +1697,29 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
     });
   };
 
-  const handleToggleTournamentPlayerPayment = async (playerId: string, currentStatus: string) => {
+  const handleToggleTournamentPlayerPayment = async (
+    playerId: string,
+    currentStatus: string,
+    paymentMethod?: 'cash' | 'card',
+  ) => {
     if (!selectedTournament || !effectiveUserId) return;
 
     const newStatus = currentStatus === 'paid' ? 'pending' : 'paid';
     const player = selectedTournament.players.find(p => p.id === playerId);
     if (!player) return;
 
-    // 1. Update payment_status in players table
+    if (newStatus === 'paid' && !paymentMethod) {
+      setTournamentPaymentChoicePlayer(player);
+      return;
+    }
+
+    // 1. Update payment_status (+ method) in players table
     const { error } = await supabase
       .from('players')
-      .update({ payment_status: newStatus })
+      .update({
+        payment_status: newStatus,
+        payment_method: newStatus === 'paid' ? (paymentMethod || null) : null,
+      })
       .eq('id', playerId);
 
     if (error) {
@@ -1682,9 +1728,10 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
     }
 
     // HUB-95: never create/rewrite player_accounts or phones on payment.
-    const playerAccountId =
-      (player as { player_account_id?: string | null }).player_account_id || null;
+    const playerAccountId = player.player_account_id || null;
     const phoneForTx = player.phone_number || 'unknown';
+    const methodLabel =
+      paymentMethod === 'cash' ? 'Cash' : paymentMethod === 'card' ? 'Cartão' : null;
 
     if (newStatus === 'paid') {
       const rpcParams: any = {
@@ -1695,7 +1742,7 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
         p_amount: player.final_price || 0,
         p_reference_id: player.id,
         p_reference_type: 'tournament_player',
-        p_notes: `Torneio: ${selectedTournament.name}${player.category_name ? ' - ' + player.category_name : ''}`
+        p_notes: `Torneio: ${selectedTournament.name}${player.category_name ? ' - ' + player.category_name : ''}${methodLabel ? ` (${methodLabel})` : ''}`
       };
       if (playerAccountId) rpcParams.p_player_account_id = playerAccountId;
 
@@ -1708,13 +1755,15 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
         p_club_owner_id: effectiveUserId,
         p_reference_id: player.id,
         p_reference_type: 'tournament_player',
-        p_player_name: player.name
+        p_player_name: player.name,
+        p_player_phone: phoneForTx === 'unknown' ? null : phoneForTx,
       });
       if (delError) {
         console.error('[Tournament] Error deleting player transaction:', delError);
       }
     }
 
+    setTournamentPaymentChoicePlayer(null);
     // Reload tournament details
     await loadTournamentDetails(selectedTournament.id);
     loadData();
@@ -3384,6 +3433,15 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
                                 {player.category_name}
                               </span>
                             )}
+                            {player.payment_status === 'paid' && player.payment_method && (
+                              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                player.payment_method === 'cash'
+                                  ? 'bg-green-100 text-green-700'
+                                  : 'bg-blue-100 text-blue-700'
+                              }`}>
+                                {player.payment_method === 'cash' ? 'Cash' : 'Cartão'}
+                              </span>
+                            )}
                           </div>
                           {player.phone_number && (
                             <p className="text-xs text-gray-500">{player.phone_number}</p>
@@ -3477,6 +3535,52 @@ export default function CourtBookings({ staffClubOwnerId }: CourtBookingsProps) 
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {tournamentPaymentChoicePlayer && selectedTournament && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full">
+            <div className="flex items-center justify-between p-4 border-b border-gray-100">
+              <h2 className="text-lg font-semibold text-gray-900">Método de Pagamento</h2>
+              <button
+                type="button"
+                onClick={() => setTournamentPaymentChoicePlayer(null)}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <div className="text-center mb-4">
+                <p className="text-sm text-gray-600">{tournamentPaymentChoicePlayer.name}</p>
+                {tournamentPaymentChoicePlayer.category_name && (
+                  <p className="text-xs text-purple-600 mt-0.5">{tournamentPaymentChoicePlayer.category_name}</p>
+                )}
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {(tournamentPaymentChoicePlayer.final_price || 0).toFixed(2)} EUR
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTournamentPlayerPayment(tournamentPaymentChoicePlayer.id, 'pending', 'cash')}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-green-200 hover:border-green-400 hover:bg-green-50 transition"
+                >
+                  <Banknote className="w-8 h-8 text-green-600" />
+                  <span className="font-semibold text-green-700">Cash</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleTournamentPlayerPayment(tournamentPaymentChoicePlayer.id, 'pending', 'card')}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-blue-200 hover:border-blue-400 hover:bg-blue-50 transition"
+                >
+                  <CreditCard className="w-8 h-8 text-blue-600" />
+                  <span className="font-semibold text-blue-700">Cartão</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

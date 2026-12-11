@@ -1,6 +1,8 @@
 import { supabase } from './supabase';
 import { normalizePhone as normalizePhoneCanonical } from './phoneUtils';
 
+export type TournamentPaymentMethod = 'cash' | 'card';
+
 export interface TournamentPlayerInfo {
   id: string;
   name: string;
@@ -8,6 +10,7 @@ export interface TournamentPlayerInfo {
   email: string | null;
   player_account_id: string | null;
   payment_status: string;
+  payment_method: TournamentPaymentMethod | null;
   category_id: string | null;
   category_name: string | null;
   team_id: string | null;
@@ -146,11 +149,26 @@ export async function loadTournamentDetails(
 
   if (!tournament) return null;
 
-  const { data: players } = await supabase
+  let players: Array<Record<string, unknown>> | null = null;
+  const { data: playersWithMethod, error: playersMethodError } = await supabase
     .from('players')
-    .select('id, name, phone_number, email, payment_status, category_id, player_account_id')
+    .select('id, name, phone_number, email, payment_status, payment_method, category_id, player_account_id')
     .eq('tournament_id', tournamentId)
     .order('name');
+
+  if (playersMethodError?.code === '42703') {
+    // Coluna payment_method ainda não aplicada no projeto — fallback sem o campo.
+    const { data: playersBasic } = await supabase
+      .from('players')
+      .select('id, name, phone_number, email, payment_status, category_id, player_account_id')
+      .eq('tournament_id', tournamentId)
+      .order('name');
+    players = (playersBasic || []).map(p => ({ ...p, payment_method: null }));
+  } else if (playersMethodError) {
+    throw playersMethodError;
+  } else {
+    players = playersWithMethod;
+  }
 
   const { data: teams } = await supabase
     .from('teams')
@@ -210,17 +228,18 @@ export async function loadTournamentDetails(
   const tournNonMemberPrice = Number(tournament.non_member_price) || 0;
 
   const playerInfos: TournamentPlayerInfo[] = (players || []).map(p => {
-    const phone = normalizePhone(p.phone_number || '');
-    const name = (p.name || '').toLowerCase().trim();
+    const phone = normalizePhone((p.phone_number as string | null) || '');
+    const name = ((p.name as string) || '').toLowerCase().trim();
     const memberInfo = memberMap.get(phone) || memberMap.get(name);
     const isMember = !!memberInfo;
     const planName = memberInfo?.planName || null;
     const tournamentDiscountPercent = memberInfo?.tournamentDiscount || 0;
     const isStaff = isMember && planName ? planName.toLowerCase().includes('staff') : false;
 
-    const team = teamByPlayerId.get(p.id);
+    const playerId = p.id as string;
+    const team = teamByPlayerId.get(playerId);
     // Prefer team category for pricing when player is on a team (dual-cat rows).
-    const effectiveCategoryId = team?.category_id || p.category_id || null;
+    const effectiveCategoryId = team?.category_id || (p.category_id as string | null) || null;
     const category = effectiveCategoryId ? categoryMap.get(effectiveCategoryId) : null;
     const catRegFee = Number(category?.registration_fee) || 0;
     const catMemberPrice = Number(category?.member_price) || 0;
@@ -244,13 +263,18 @@ export async function loadTournamentDetails(
       ? basePrice * (1 - tournamentDiscountPercent / 100)
       : basePrice;
 
+    const rawMethod = (p.payment_method as string | null) || null;
+    const paymentMethod: TournamentPaymentMethod | null =
+      rawMethod === 'cash' || rawMethod === 'card' ? rawMethod : null;
+
     return {
-      id: p.id,
-      name: p.name,
-      phone_number: p.phone_number,
-      email: p.email,
-      player_account_id: (p as { player_account_id?: string | null }).player_account_id || null,
-      payment_status: isStaff ? 'exempt' : (p.payment_status || 'pending'),
+      id: p.id as string,
+      name: p.name as string,
+      phone_number: (p.phone_number as string | null) || null,
+      email: (p.email as string | null) || null,
+      player_account_id: (p.player_account_id as string | null) || null,
+      payment_status: isStaff ? 'exempt' : ((p.payment_status as string) || 'pending'),
+      payment_method: isStaff ? null : paymentMethod,
       category_id: effectiveCategoryId,
       category_name: (category?.name as string) || null,
       team_id: team?.id || null,

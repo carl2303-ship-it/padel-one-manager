@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Check, Clock, CreditCard, Trophy, Users, X } from 'lucide-react';
+import { Banknote, Check, Clock, CreditCard, Trophy, Users, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
 import {
@@ -8,6 +8,8 @@ import {
   openBarTabsForTournament,
   type TournamentDetails,
   type TournamentListItem,
+  type TournamentPaymentMethod,
+  type TournamentPlayerInfo,
 } from '../lib/tournamentBarUtils';
 
 interface TournamentBarManagementProps {
@@ -24,6 +26,7 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
   const [selected, setSelected] = useState<TournamentDetails | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [paymentChoicePlayer, setPaymentChoicePlayer] = useState<TournamentPlayerInfo | null>(null);
 
   const loadList = useCallback(async () => {
     if (!effectiveUserId) {
@@ -66,17 +69,29 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
     await loadList();
   };
 
-  const handleTogglePayment = async (playerId: string, currentStatus: string) => {
+  const handleTogglePayment = async (
+    playerId: string,
+    currentStatus: string,
+    paymentMethod?: TournamentPaymentMethod,
+  ) => {
     if (!selected || !effectiveUserId) return;
     const newStatus = currentStatus === 'paid' ? 'pending' : 'paid';
     const player = selected.players.find(p => p.id === playerId);
     if (!player) return;
 
+    if (newStatus === 'paid' && !paymentMethod) {
+      setPaymentChoicePlayer(player);
+      return;
+    }
+
     setSaving(true);
     try {
       const { error } = await supabase
         .from('players')
-        .update({ payment_status: newStatus })
+        .update({
+          payment_status: newStatus,
+          payment_method: newStatus === 'paid' ? (paymentMethod || null) : null,
+        })
         .eq('id', playerId);
       if (error) throw error;
 
@@ -84,6 +99,8 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
       // The tournament row already has the correct player_account_id.
       const playerAccountId = player.player_account_id || null;
       const phoneForTx = player.phone_number || 'unknown';
+      const methodLabel =
+        paymentMethod === 'cash' ? 'Cash' : paymentMethod === 'card' ? 'Cartão' : null;
 
       if (newStatus === 'paid') {
         // reference_id = players.id so dual-category (same name, 2 rows) = 2 ledger lines
@@ -95,7 +112,7 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
           p_amount: player.final_price || 0,
           p_reference_id: player.id,
           p_reference_type: 'tournament_player',
-          p_notes: `Torneio: ${selected.name}${player.category_name ? ' - ' + player.category_name : ''}${player.team_name ? ' · ' + player.team_name : ''}`,
+          p_notes: `Torneio: ${selected.name}${player.category_name ? ' - ' + player.category_name : ''}${player.team_name ? ' · ' + player.team_name : ''}${methodLabel ? ` (${methodLabel})` : ''}`,
         };
         if (playerAccountId) rpcParams.p_player_account_id = playerAccountId;
         await supabase.rpc('insert_player_transaction', rpcParams);
@@ -109,6 +126,7 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
         });
       }
 
+      setPaymentChoicePlayer(null);
       await refreshSelected();
     } catch (err) {
       console.error('[TournamentBar] payment toggle:', err);
@@ -286,6 +304,15 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
                                 {player.team_name}
                               </span>
                             )}
+                            {player.payment_status === 'paid' && player.payment_method && (
+                              <span className={`text-[10px] font-medium px-1.5 py-0.5 rounded-full ${
+                                player.payment_method === 'cash'
+                                  ? 'bg-green-100 text-green-700'
+                                  : 'bg-blue-100 text-blue-700'
+                              }`}>
+                                {player.payment_method === 'cash' ? 'Cash' : 'Cartão'}
+                              </span>
+                            )}
                           </div>
                           {player.phone_number && (
                             <p className="text-xs text-gray-500">{player.phone_number}</p>
@@ -335,6 +362,54 @@ export default function TournamentBarManagement({ staffClubOwnerId, clubId }: To
                   Abrir Contas no Bar para Jogadores
                 </button>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {paymentChoicePlayer && selected && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[60] p-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-sm w-full">
+            <div className="flex items-center justify-between p-4 border-b border-gray-100">
+              <h2 className="text-lg font-semibold text-gray-900">Método de Pagamento</h2>
+              <button
+                type="button"
+                onClick={() => setPaymentChoicePlayer(null)}
+                className="p-2 hover:bg-gray-100 rounded-lg"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-4">
+              <div className="text-center mb-4">
+                <p className="text-sm text-gray-600">{paymentChoicePlayer.name}</p>
+                {paymentChoicePlayer.category_name && (
+                  <p className="text-xs text-purple-600 mt-0.5">{paymentChoicePlayer.category_name}</p>
+                )}
+                <p className="text-2xl font-bold text-gray-900 mt-1">
+                  {(paymentChoicePlayer.final_price || 0).toFixed(2)} EUR
+                </p>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleTogglePayment(paymentChoicePlayer.id, 'pending', 'cash')}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-green-200 hover:border-green-400 hover:bg-green-50 transition disabled:opacity-50"
+                >
+                  <Banknote className="w-8 h-8 text-green-600" />
+                  <span className="font-semibold text-green-700">Cash</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void handleTogglePayment(paymentChoicePlayer.id, 'pending', 'card')}
+                  className="flex flex-col items-center gap-2 p-4 rounded-xl border-2 border-blue-200 hover:border-blue-400 hover:bg-blue-50 transition disabled:opacity-50"
+                >
+                  <CreditCard className="w-8 h-8 text-blue-600" />
+                  <span className="font-semibold text-blue-700">Cartão</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
