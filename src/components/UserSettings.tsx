@@ -217,8 +217,8 @@ export default function UserSettings({ onClose }: UserSettingsProps) {
       } else {
         setResetMessage({
           type: 'success',
-          text: data.message,
-          password: data.password,
+          text: data.message || t.settings.admin.resetSuccess,
+          password: data.pin || data.password || '1234',
         });
         setResetPhoneNumber('');
       }

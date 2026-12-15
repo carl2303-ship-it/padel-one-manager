@@ -100,8 +100,8 @@ export default function OrganizerLiteSettings() {
       } else {
         setResetMessage({
           type: 'success',
-          text: 'Password do jogador reposta.',
-          password: data?.temporary_password || data?.password,
+          text: 'PIN do jogador reposto.',
+          password: data?.pin || data?.temporary_password || data?.password || '1234',
         });
       }
     } catch (err: unknown) {
@@ -220,7 +220,7 @@ export default function OrganizerLiteSettings() {
       <div className="bg-white rounded-xl border border-gray-100 shadow-sm p-6">
         <h2 className="text-lg font-semibold text-gray-900 mb-4 flex items-center gap-2">
           <KeyRound className="w-5 h-5" />
-          Reset password de jogador
+          Reset PIN de jogador
         </h2>
         <form onSubmit={handleResetPlayerPassword} className="space-y-4">
           <div>
@@ -232,6 +232,7 @@ export default function OrganizerLiteSettings() {
               placeholder="+351..."
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500"
             />
+            <p className="text-xs text-gray-500 mt-1">O novo PIN de acesso será sempre <strong>1234</strong>.</p>
           </div>
           {resetMessage && (
             <div
@@ -244,7 +245,7 @@ export default function OrganizerLiteSettings() {
                 {resetMessage.text}
               </div>
               {resetMessage.password && (
-                <p className="mt-2 font-mono text-sm font-semibold">Temp: {resetMessage.password}</p>
+                <p className="mt-2 font-mono text-sm font-semibold">Novo PIN: {resetMessage.password}</p>
               )}
             </div>
           )}
@@ -253,7 +254,7 @@ export default function OrganizerLiteSettings() {
             disabled={resetLoading || !resetPhoneNumber.trim()}
             className="w-full py-3 bg-indigo-600 text-white rounded-lg font-medium hover:bg-indigo-700 disabled:opacity-50"
           >
-            {resetLoading ? 'A repor...' : 'Repor password'}
+            {resetLoading ? 'A repor...' : 'Repor PIN'}
           </button>
         </form>
       </div>

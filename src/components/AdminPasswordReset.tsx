@@ -88,7 +88,7 @@ export function AdminPasswordReset({ onClose }: AdminPasswordResetProps) {
               <p className="font-medium">{result.message}</p>
               {result.password && (
                 <p className="mt-2 font-mono text-sm">
-                  New password: <strong>{result.password}</strong>
+                  Novo PIN: <strong>{result.password}</strong>
                 </p>
               )}
             </div>
@@ -114,8 +114,8 @@ export function AdminPasswordReset({ onClose }: AdminPasswordResetProps) {
 
         <div className="mt-4 p-3 bg-blue-50 rounded-md">
           <p className="text-xs text-blue-800">
-            <strong>Note:</strong> This will reset the player's password to the standard format:
-            Player[last4digits]! (e.g., Player5060!)
+            <strong>Nota:</strong> Isto repõe o PIN de acesso do jogador para <strong>1234</strong>
+            (login em padel1.app: telemóvel + PIN).
           </p>
         </div>
       </div>
