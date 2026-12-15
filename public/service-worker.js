@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'v8-20261125-packs-lite-bar';
+const CACHE_VERSION = 'v9-20261215-rewards-sa-upload';
 const STATIC_CACHE = `padel-hub-static-${CACHE_VERSION}`;
 const DYNAMIC_CACHE = `padel-hub-dynamic-${CACHE_VERSION}`;
 

@@ -1,10 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../lib/authContext';
+import { compressImage } from '../lib/imageCompressor';
 import {
   Gift,
   RefreshCw,
-  Save,
   Edit3,
   X,
   Check,
@@ -16,18 +16,12 @@ import {
   Users,
   TrendingUp,
   AlertCircle,
-  ChevronDown,
-  ChevronUp,
   Search,
   Plus,
   Trash2,
   ShoppingBag,
-  Image,
-  Tag,
-  Package,
-  Eye,
-  Clock,
-  CheckCircle
+  Image as ImageIcon,
+  Upload,
 } from 'lucide-react';
 
 interface RewardRule {
@@ -111,25 +105,41 @@ const TIER_LABELS: Record<string, { label: string; color: string; emoji: string 
   diamond: { label: 'Diamond', color: 'bg-cyan-100 text-cyan-700', emoji: '💎' },
 };
 
+type ScopeKind = 'organizer' | 'club';
+
+interface ScopeClub {
+  id: string;
+  name: string;
+}
+
 export default function RewardsManagement({ staffClubOwnerId, organizerMode = false }: RewardsManagementProps) {
   const { user } = useAuth();
   const effectiveUserId = staffClubOwnerId || user?.id;
+  const imageInputRef = useRef<HTMLInputElement>(null);
 
   const [rules, setRules] = useState<RewardRule[]>([]);
   const [players, setPlayers] = useState<PlayerRewardEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [clubId, setClubId] = useState<string | null>(null);
-  const [organizerId, setOrganizerId] = useState<string | null>(null);
   const [editingRule, setEditingRule] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<{ points: number; isActive: boolean; spendThreshold: number }>({ points: 0, isActive: true, spendThreshold: 10 });
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'rules' | 'catalog' | 'redemptions' | 'leaderboard'>('rules');
   const [searchTerm, setSearchTerm] = useState('');
 
+  // Super-admin can switch between own organizer scope and any club (e.g. APC)
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
+  const [scopeClubs, setScopeClubs] = useState<ScopeClub[]>([]);
+  const [scopeKind, setScopeKind] = useState<ScopeKind>(organizerMode ? 'organizer' : 'club');
+  const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
+  const [saReady, setSaReady] = useState(!organizerMode);
+
   // Catalog state
   const [catalogItems, setCatalogItems] = useState<CatalogItem[]>([]);
   const [editingCatalog, setEditingCatalog] = useState<CatalogItem | null>(null);
   const [showCatalogForm, setShowCatalogForm] = useState(false);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [catalogForm, setCatalogForm] = useState({
     title: '', description: '', image_url: '', cost_points: 50,
     category: 'other', stock: '', is_active: true, sort_order: 0,
@@ -138,13 +148,48 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
   // Redemptions state
   const [redemptions, setRedemptions] = useState<Redemption[]>([]);
 
+  const usingOrganizerScope = organizerMode && scopeKind === 'organizer';
+
   useEffect(() => {
-    if (effectiveUserId) loadData();
-  }, [effectiveUserId, organizerMode]);
+    let cancelled = false;
+    async function initSaScope() {
+      if (!user?.id || !organizerMode) {
+        setSaReady(true);
+        return;
+      }
+      const { data: sa } = await supabase
+        .from('super_admins')
+        .select('id')
+        .eq('user_id', user.id)
+        .maybeSingle();
+      if (cancelled) return;
+      if (sa) {
+        setIsSuperAdmin(true);
+        const { data: clubs } = await supabase
+          .from('clubs')
+          .select('id, name')
+          .order('name');
+        if (!cancelled) {
+          setScopeClubs((clubs || []).map(c => ({ id: c.id, name: c.name })));
+        }
+      } else {
+        setIsSuperAdmin(false);
+        setScopeKind('organizer');
+      }
+      if (!cancelled) setSaReady(true);
+    }
+    initSaScope();
+    return () => { cancelled = true; };
+  }, [user?.id, organizerMode]);
+
+  useEffect(() => {
+    if (effectiveUserId && saReady) loadData();
+  }, [effectiveUserId, organizerMode, saReady, scopeKind, selectedClubId]);
 
   async function loadData() {
     if (!effectiveUserId) return;
     setLoading(true);
+    setLoadError(null);
     setRules([]);
     setCatalogItems([]);
     setRedemptions([]);
@@ -152,42 +197,66 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
 
     let cid: string | null = null;
     let oid: string | null = null;
+    const useOrg = organizerMode && scopeKind === 'organizer';
 
-    if (organizerMode) {
+    if (useOrg) {
       oid = effectiveUserId;
-      setOrganizerId(oid);
       setClubId(null);
+    } else if (organizerMode && scopeKind === 'club') {
+      // Super-admin managing a club programme (e.g. APC)
+      if (!selectedClubId) {
+        setLoadError('Escolha um clube para configurar as regras e o catálogo.');
+        setLoading(false);
+        return;
+      }
+      cid = selectedClubId;
+      setClubId(cid);
     } else {
-      const { data: clubs } = await supabase
+      const { data: clubs, error: clubsError } = await supabase
         .from('clubs')
         .select('id')
         .eq('owner_id', effectiveUserId)
         .limit(1);
 
+      if (clubsError) {
+        setLoadError(clubsError.message);
+        setLoading(false);
+        return;
+      }
+
       if (!clubs || clubs.length === 0) {
+        setLoadError('Não foi encontrado um clube associado a esta conta.');
         setLoading(false);
         return;
       }
 
       cid = clubs[0].id;
       setClubId(cid);
-      setOrganizerId(null);
     }
 
     const scopeFilter = (q: any) =>
-      organizerMode ? q.eq('organizer_id', oid) : q.eq('club_id', cid);
+      useOrg ? q.eq('organizer_id', oid) : q.eq('club_id', cid);
 
-    const { data: rulesData } = await scopeFilter(
+    const { data: rulesData, error: rulesError } = await scopeFilter(
       supabase.from('reward_rules').select('*')
     ).order('action_type');
 
+    if (rulesError) {
+      setLoadError('Erro ao carregar regras: ' + rulesError.message);
+      setLoading(false);
+      return;
+    }
     if (rulesData) setRules(rulesData);
 
-    const { data: catalogData } = await scopeFilter(
+    const { data: catalogData, error: catalogError } = await scopeFilter(
       supabase.from('reward_catalog').select('*')
     ).order('sort_order', { ascending: true });
 
-    if (catalogData) setCatalogItems(catalogData);
+    if (catalogError) {
+      setLoadError('Erro ao carregar catálogo: ' + catalogError.message);
+    } else if (catalogData) {
+      setCatalogItems(catalogData);
+    }
 
     const { data: redemptionsData } = await scopeFilter(
       supabase
@@ -246,6 +315,17 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     setLoading(false);
   }
 
+  function currentScopeIds(): { clubId: string | null; organizerId: string | null; useOrg: boolean } {
+    const useOrg = organizerMode && scopeKind === 'organizer';
+    if (useOrg) {
+      return { clubId: null, organizerId: effectiveUserId || null, useOrg: true };
+    }
+    if (organizerMode && scopeKind === 'club') {
+      return { clubId: selectedClubId, organizerId: null, useOrg: false };
+    }
+    return { clubId, organizerId: null, useOrg: false };
+  }
+
   async function saveRule(ruleId: string) {
     setSaving(true);
     const { error } = await supabase
@@ -271,12 +351,48 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     setSaving(false);
   }
 
+  async function toggleRuleActive(rule: RewardRule) {
+    setSaving(true);
+    const next = !rule.is_active;
+    const { error } = await supabase
+      .from('reward_rules')
+      .update({ is_active: next, updated_at: new Date().toISOString() })
+      .eq('id', rule.id);
+    if (error) {
+      alert('Erro ao alterar estado: ' + error.message);
+    } else {
+      setRules(prev => prev.map(r => (r.id === rule.id ? { ...r, is_active: next } : r)));
+    }
+    setSaving(false);
+  }
+
+  async function setAllRulesActive(active: boolean) {
+    if (rules.length === 0) return;
+    setSaving(true);
+    const ids = rules.map(r => r.id);
+    const { error } = await supabase
+      .from('reward_rules')
+      .update({ is_active: active, updated_at: new Date().toISOString() })
+      .in('id', ids);
+    if (error) {
+      alert('Erro ao actualizar regras: ' + error.message);
+    } else {
+      setRules(prev => prev.map(r => ({ ...r, is_active: active })));
+    }
+    setSaving(false);
+  }
+
   async function createMissingRules() {
-    if (organizerMode ? !organizerId : !clubId) return;
+    const scope = currentScopeIds();
+    if (scope.useOrg ? !scope.organizerId : !scope.clubId) {
+      alert(scope.useOrg
+        ? 'Sessão sem organizador — faça login novamente.'
+        : 'Escolha ou associe um clube antes de criar regras.');
+      return;
+    }
     setSaving(true);
 
     const existingTypes = new Set(rules.map(r => r.action_type));
-    // Organizer lite: focus tournament + custom; still allow creating all types
     const missing = Object.keys(ACTION_LABELS).filter(t => !existingTypes.has(t));
 
     if (missing.length === 0) {
@@ -291,11 +407,12 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     };
 
     const inserts = missing.map(actionType => ({
-      club_id: organizerMode ? null : clubId,
-      organizer_id: organizerMode ? organizerId : null,
+      club_id: scope.useOrg ? null : scope.clubId,
+      organizer_id: scope.useOrg ? scope.organizerId : null,
       action_type: actionType,
       points: defaults[actionType] || 10,
       description: ACTION_LABELS[actionType]?.description || '',
+      spend_threshold: actionType === 'bar_spend' ? 10 : null,
       is_active: true,
     }));
 
@@ -308,13 +425,46 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     setSaving(false);
   }
 
+  async function handleCatalogImageUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !effectiveUserId) return;
+    setUploadingImage(true);
+    try {
+      const compressed = await compressImage(file);
+      const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+      const path = `${effectiveUserId}/${Date.now()}.${ext}`;
+      const { error: uploadError } = await supabase.storage
+        .from('reward-images')
+        .upload(path, compressed, { cacheControl: '3600', upsert: false, contentType: compressed.type || file.type });
+      if (uploadError) {
+        alert('Erro ao carregar imagem: ' + uploadError.message);
+        return;
+      }
+      const { data: urlData } = supabase.storage.from('reward-images').getPublicUrl(path);
+      setCatalogForm(prev => ({ ...prev, image_url: urlData.publicUrl }));
+    } catch (err) {
+      console.error('Reward image upload error:', err);
+      alert('Erro ao processar imagem');
+    } finally {
+      setUploadingImage(false);
+      if (imageInputRef.current) imageInputRef.current.value = '';
+    }
+  }
+
   async function saveCatalogItem() {
-    if ((organizerMode ? !organizerId : !clubId) || !catalogForm.title.trim()) return;
+    const scope = currentScopeIds();
+    if ((scope.useOrg ? !scope.organizerId : !scope.clubId) || !catalogForm.title.trim()) {
+      if (!catalogForm.title.trim()) return;
+      alert(scope.useOrg
+        ? 'Sessão sem organizador — faça login novamente.'
+        : 'Escolha ou associe um clube antes de guardar o catálogo.');
+      return;
+    }
     setSaving(true);
 
     const payload = {
-      club_id: organizerMode ? null : clubId,
-      organizer_id: organizerMode ? organizerId : null,
+      club_id: scope.useOrg ? null : scope.clubId,
+      organizer_id: scope.useOrg ? scope.organizerId : null,
       title: catalogForm.title.trim(),
       description: catalogForm.description.trim() || null,
       image_url: catalogForm.image_url.trim() || null,
@@ -383,12 +533,13 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
       if (newStatus === 'cancelled') {
         const redemption = redemptions.find(r => r.id === redemptionId);
         if (redemption) {
+          const scope = currentScopeIds();
           await supabase.rpc('award_reward_points', {
             p_player_account_id: redemption.player_account_id,
-            p_club_id: organizerMode ? null : clubId,
+            p_club_id: scope.useOrg ? null : scope.clubId,
             p_action_type: 'custom',
             p_custom_description: 'Reembolso: resgate cancelado',
-            p_organizer_id: organizerMode ? organizerId : null,
+            p_organizer_id: scope.useOrg ? scope.organizerId : null,
           });
         }
       }
@@ -434,7 +585,7 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Sistema de Rewards</h1>
             <p className="text-sm text-gray-500">
-              {organizerMode
+              {usingOrganizerScope
                 ? 'Pontos e catálogo do organizador (torneios). Finalize na Tour consome estas regras.'
                 : 'Configure pontos de reward para ações dos jogadores'}
             </p>
@@ -448,6 +599,54 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
           Atualizar
         </button>
       </div>
+
+      {isSuperAdmin && organizerMode && (
+        <div className="mb-6 bg-white border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="flex-1">
+            <p className="text-sm font-semibold text-gray-900">Âmbito (super-admin)</p>
+            <p className="text-xs text-gray-500">
+              Organize as regras do seu organizador ou de um clube (ex. APC). Sem isto, o Player/APC não reflecte as alterações.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2 items-center">
+            <button
+              type="button"
+              onClick={() => { setScopeKind('organizer'); setSelectedClubId(null); }}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                scopeKind === 'organizer' ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}
+            >
+              O meu organizador
+            </button>
+            <select
+              value={scopeKind === 'club' ? (selectedClubId || '') : ''}
+              onChange={e => {
+                const id = e.target.value;
+                if (!id) {
+                  setScopeKind('organizer');
+                  setSelectedClubId(null);
+                  return;
+                }
+                setScopeKind('club');
+                setSelectedClubId(id);
+              }}
+              className="px-3 py-1.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 bg-white min-w-[200px]"
+            >
+              <option value="">Clube…</option>
+              {scopeClubs.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+
+      {loadError && (
+        <div className="mb-4 flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 rounded-xl p-3 text-sm">
+          <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+          <span>{loadError}</span>
+        </div>
+      )}
 
       {/* Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
@@ -529,17 +728,47 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
             <div className="bg-white rounded-xl border border-gray-200 p-8 text-center">
               <Gift className="w-12 h-12 text-gray-300 mx-auto mb-4" />
               <h3 className="text-lg font-semibold text-gray-600 mb-2">Sem regras configuradas</h3>
-              <p className="text-sm text-gray-400 mb-4">Configure as regras de reward para o seu clube</p>
-              <button
-                onClick={createMissingRules}
-                disabled={saving}
-                className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition-colors disabled:opacity-50"
-              >
-                {saving ? 'A criar...' : '✨ Criar regras padrão'}
-              </button>
+              <p className="text-sm text-gray-400 mb-4">
+                {loadError
+                  ? 'Resolva o erro acima para carregar ou criar regras.'
+                  : 'Crie as regras padrão para começar a atribuir pontos'}
+              </p>
+              {!loadError && (
+                <button
+                  onClick={createMissingRules}
+                  disabled={saving}
+                  className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition-colors disabled:opacity-50"
+                >
+                  {saving ? 'A criar...' : '✨ Criar regras padrão'}
+                </button>
+              )}
             </div>
           ) : (
             <>
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl p-3">
+                <p className="text-xs text-gray-500">
+                  {rules.filter(r => r.is_active).length}/{rules.length} activas — o Player só mostra regras activas
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAllRulesActive(true)}
+                    disabled={saving}
+                    className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-xs font-medium hover:bg-green-700 disabled:opacity-50"
+                  >
+                    Ativar todas
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAllRulesActive(false)}
+                    disabled={saving}
+                    className="px-3 py-1.5 bg-gray-200 text-gray-700 rounded-lg text-xs font-medium hover:bg-gray-300 disabled:opacity-50"
+                  >
+                    Desativar todas
+                  </button>
+                </div>
+              </div>
+
               {Object.keys(ACTION_LABELS).filter(t => !rules.some(r => r.action_type === t)).length > 0 && (
                 <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3">
                   <p className="text-sm text-amber-700">
@@ -565,19 +794,19 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                     key={rule.id}
                     className={`bg-white rounded-xl border ${rule.is_active ? 'border-gray-200' : 'border-gray-100 opacity-60'} p-4 transition-all`}
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${rule.is_active ? 'bg-amber-50 text-amber-600' : 'bg-gray-50 text-gray-400'}`}>
+                    <div className="flex items-center justify-between gap-3 flex-wrap">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${rule.is_active ? 'bg-amber-50 text-amber-600' : 'bg-gray-50 text-gray-400'}`}>
                           {actionInfo.icon}
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <p className="font-medium text-gray-900 text-sm">{actionInfo.label}</p>
                           <p className="text-xs text-gray-400">{actionInfo.description}</p>
                         </div>
                       </div>
 
                       {isEditing ? (
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3 flex-wrap">
                           <div className="flex items-center gap-2">
                             <label className="text-xs text-gray-500">Pontos:</label>
                             <input
@@ -634,11 +863,19 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                               <p className="text-[10px] text-gray-400">por cada {rule.spend_threshold}€</p>
                             )}
                           </div>
-                          <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                            rule.is_active ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-                          }`}>
+                          <button
+                            type="button"
+                            onClick={() => toggleRuleActive(rule)}
+                            disabled={saving}
+                            className={`px-2 py-0.5 rounded-full text-xs font-medium transition-colors disabled:opacity-50 ${
+                              rule.is_active
+                                ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                                : 'bg-red-100 text-red-700 hover:bg-red-200'
+                            }`}
+                            title={rule.is_active ? 'Clique para desativar' : 'Clique para ativar'}
+                          >
                             {rule.is_active ? 'Ativo' : 'Inativo'}
-                          </span>
+                          </button>
                           <button
                             onClick={() => {
                               setEditingRule(rule.id);
@@ -835,14 +1072,56 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                     </div>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-700 block mb-1">URL da imagem (opcional)</label>
-                    <input
-                      type="text"
-                      value={catalogForm.image_url}
-                      onChange={e => setCatalogForm(prev => ({ ...prev, image_url: e.target.value }))}
-                      placeholder="https://..."
-                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
-                    />
+                    <label className="text-sm font-medium text-gray-700 block mb-1">Imagem (opcional)</label>
+                    <div className="flex items-start gap-3">
+                      {catalogForm.image_url ? (
+                        <img
+                          src={catalogForm.image_url}
+                          alt="Pré-visualização"
+                          className="w-20 h-20 rounded-lg object-cover border border-gray-100"
+                        />
+                      ) : (
+                        <div className="w-20 h-20 rounded-lg bg-gray-50 border border-dashed border-gray-200 flex items-center justify-center">
+                          <ImageIcon className="w-6 h-6 text-gray-300" />
+                        </div>
+                      )}
+                      <div className="flex-1 space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => imageInputRef.current?.click()}
+                            disabled={uploadingImage}
+                            className="inline-flex items-center gap-2 px-3 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200 disabled:opacity-50"
+                          >
+                            <Upload className="w-4 h-4" />
+                            {uploadingImage ? 'A carregar…' : 'Carregar ficheiro'}
+                          </button>
+                          {catalogForm.image_url && (
+                            <button
+                              type="button"
+                              onClick={() => setCatalogForm(prev => ({ ...prev, image_url: '' }))}
+                              className="px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
+                            >
+                              Remover
+                            </button>
+                          )}
+                        </div>
+                        <input
+                          ref={imageInputRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={handleCatalogImageUpload}
+                        />
+                        <input
+                          type="text"
+                          value={catalogForm.image_url}
+                          onChange={e => setCatalogForm(prev => ({ ...prev, image_url: e.target.value }))}
+                          placeholder="Ou cole um URL https://…"
+                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                    </div>
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
