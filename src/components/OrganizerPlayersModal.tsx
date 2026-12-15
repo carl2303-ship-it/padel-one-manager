@@ -150,6 +150,7 @@ async function fetchAllOrganizerPlayers(organizerId: string): Promise<OrganizerP
 async function fetchAllPlayerAccountsLite(): Promise<Array<{
   id: string;
   name: string;
+  email: string | null;
   phone_number: string | null;
   player_category: string | null;
   level: number | null;
@@ -159,6 +160,7 @@ async function fetchAllPlayerAccountsLite(): Promise<Array<{
   const all: Array<{
     id: string;
     name: string;
+    email: string | null;
     phone_number: string | null;
     player_category: string | null;
     level: number | null;
@@ -169,7 +171,7 @@ async function fetchAllPlayerAccountsLite(): Promise<Array<{
   while (true) {
     const { data, error } = await supabase
       .from('player_accounts')
-      .select('id, name, phone_number, player_category, level, level_reliability_percent, gender')
+      .select('id, name, email, phone_number, player_category, level, level_reliability_percent, gender')
       .order('name')
       .range(from, from + PAGE_SIZE - 1);
     if (error) {
@@ -263,6 +265,12 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
   const [editLevelValue, setEditLevelValue] = useState<string>('');
   const [editReliabilityValue, setEditReliabilityValue] = useState<string>('');
   const [savingLevel, setSavingLevel] = useState<string | null>(null);
+  const [editingContact, setEditingContact] = useState<PlayerRecord | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [savingContact, setSavingContact] = useState(false);
+  const [contactMessage, setContactMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const fetchAllPlayers = useCallback(async () => {
     if (!user) return;
@@ -393,7 +401,10 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
           existing.tournaments.push({ id: tournament.id, name: tournament.name, date: tournament.start_date });
           existing.tournaments.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
         }
-        if (!existing.email && email) existing.email = email;
+        if (playerAccount?.email) existing.email = playerAccount.email;
+        else if (!existing.email && (organizerPlayer?.email || email)) {
+          existing.email = organizerPlayer?.email || email;
+        }
         if (!existing.organizerPlayerId && organizerPlayer?.id) {
           existing.organizerPlayerId = organizerPlayer.id;
         }
@@ -421,7 +432,7 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
           id: key,
           normalizedName,
           displayName: playerAccount?.name || name.trim(),
-          email: organizerPlayer?.email || email,
+          email: playerAccount?.email || organizerPlayer?.email || email,
           phone_number: resolvedPhone,
           player_category:
             (playerAccount?.player_category as PlayerCategory) ||
@@ -669,6 +680,107 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
     setSavingLevel(null);
   };
 
+  const openContactEditor = (player: PlayerRecord) => {
+    setEditingContact(player);
+    setEditName(player.displayName || '');
+    setEditEmail(player.email || '');
+    setEditPhone(player.phone_number || '');
+    setContactMessage(null);
+  };
+
+  const closeContactEditor = () => {
+    if (savingContact) return;
+    setEditingContact(null);
+    setContactMessage(null);
+  };
+
+  const savePlayerContact = async () => {
+    if (!editingContact || !user) return;
+
+    const name = editName.trim();
+    const email = editEmail.trim();
+    const phone = editPhone.trim();
+
+    if (name.length < 2) {
+      setContactMessage({ type: 'error', text: 'Nome é obrigatório (mín. 2 caracteres).' });
+      return;
+    }
+    if (!phone) {
+      setContactMessage({ type: 'error', text: 'Telefone é obrigatório.' });
+      return;
+    }
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setContactMessage({ type: 'error', text: 'Email inválido.' });
+      return;
+    }
+
+    setSavingContact(true);
+    setContactMessage(null);
+
+    try {
+      const { data, error } = await supabase.functions.invoke('admin-update-player-account', {
+        body: {
+          player_account_id: editingContact.player_account_id,
+          organizer_player_id: editingContact.organizerPlayerId,
+          name,
+          email: email || null,
+          phone_number: phone,
+        },
+      });
+
+      if (error) {
+        setContactMessage({ type: 'error', text: error.message || 'Erro ao guardar.' });
+        setSavingContact(false);
+        return;
+      }
+      if (data?.error) {
+        setContactMessage({ type: 'error', text: String(data.error) });
+        setSavingContact(false);
+        return;
+      }
+
+      const savedName = data?.name || name;
+      const savedEmail = data?.email ?? (email || null);
+      const savedPhone = data?.phone_number || phone;
+      const savedAccountId = data?.player_account_id || editingContact.player_account_id;
+      const savedOrganizerPlayerId = data?.organizer_player_id || editingContact.organizerPlayerId;
+
+      setPlayers((prev) =>
+        prev.map((p) =>
+          p.id === editingContact.id
+            ? {
+                ...p,
+                displayName: savedName,
+                email: savedEmail,
+                phone_number: savedPhone,
+                player_account_id: savedAccountId,
+                organizerPlayerId: savedOrganizerPlayerId,
+              }
+            : p,
+        ),
+      );
+
+      setContactMessage({
+        type: 'success',
+        text: data?.auth_synced
+          ? 'Guardado (conta + login Auth sincronizados).'
+          : 'Guardado com sucesso.',
+      });
+
+      setTimeout(() => {
+        setEditingContact(null);
+        setContactMessage(null);
+      }, 900);
+    } catch (err: unknown) {
+      setContactMessage({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Erro ao guardar contacto.',
+      });
+    }
+
+    setSavingContact(false);
+  };
+
   const filteredPlayers = useMemo(() => players.filter(player => {
     const matchesSearch =
       searchQuery === '' ||
@@ -786,7 +898,7 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
   if (!embedded && !isOpen) return null;
 
   const content = (
-      <div className={embedded ? 'bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden flex flex-col max-h-[75vh]' : 'bg-white rounded-xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col'}>
+      <div className={embedded ? 'relative bg-white rounded-xl border border-gray-100 shadow-sm overflow-hidden flex flex-col max-h-[75vh]' : 'relative bg-white rounded-xl shadow-2xl max-w-6xl w-full max-h-[90vh] overflow-hidden flex flex-col'}>
         <div className="p-4 border-b border-gray-100">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center gap-2">
@@ -1210,26 +1322,32 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
                                 </p>
                               </div>
                               <div className="divide-y divide-gray-100">
-                                {player.tournaments.map((t, idx) => {
-                                  const date = new Date(t.date);
-                                  const formattedDate = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
-                                  return (
-                                    <div key={t.id} className="px-2 py-1.5 hover:bg-gray-50 flex items-center gap-2">
-                                      <div className="w-5 h-5 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
-                                        <span className="text-[9px] font-bold text-blue-600">{idx + 1}</span>
+                                {player.tournaments.length === 0 ? (
+                                  <p className="px-2 py-3 text-[10px] text-gray-500">
+                                    Sem torneios nos seus eventos.
+                                  </p>
+                                ) : (
+                                  player.tournaments.map((t, idx) => {
+                                    const date = new Date(t.date);
+                                    const formattedDate = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
+                                    return (
+                                      <div key={t.id} className="px-2 py-1.5 hover:bg-gray-50 flex items-center gap-2">
+                                        <div className="w-5 h-5 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
+                                          <span className="text-[9px] font-bold text-blue-600">{idx + 1}</span>
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                          <p className="text-[10px] font-medium text-gray-900 truncate" title={t.name}>
+                                            {t.name}
+                                          </p>
+                                          <p className="text-[9px] text-gray-500 flex items-center gap-0.5">
+                                            <Calendar className="w-2.5 h-2.5" />
+                                            {formattedDate}
+                                          </p>
+                                        </div>
                                       </div>
-                                      <div className="flex-1 min-w-0">
-                                        <p className="text-[10px] font-medium text-gray-900 truncate" title={t.name}>
-                                          {t.name}
-                                        </p>
-                                        <p className="text-[9px] text-gray-500 flex items-center gap-0.5">
-                                          <Calendar className="w-2.5 h-2.5" />
-                                          {formattedDate}
-                                        </p>
-                                      </div>
-                                    </div>
-                                  );
-                                })}
+                                    );
+                                  })
+                                )}
                               </div>
                             </div>
                           )}
@@ -1237,6 +1355,13 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
                       </td>
                       <td className="px-2 py-2">
                         <div className="flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => openContactEditor(player)}
+                            className="p-1 text-gray-600 hover:bg-gray-100 rounded transition-colors"
+                            title="Editar nome, email e telefone"
+                          >
+                            <Edit3 className="w-4 h-4" />
+                          </button>
                           {player.phone_number && (
                             <button
                               onClick={() => openWhatsApp(player.phone_number!)}
@@ -1300,6 +1425,93 @@ export default function OrganizerPlayersModal({ isOpen = true, onClose, embedded
             )}
           </div>
         </div>
+
+        {editingContact && (
+          <div className="absolute inset-0 z-40 bg-black/40 flex items-center justify-center p-4">
+            <div className="bg-white rounded-xl shadow-xl w-full max-w-md border border-gray-100">
+              <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
+                <div>
+                  <h3 className="text-sm font-semibold text-gray-900">Editar jogador</h3>
+                  <p className="text-[11px] text-gray-500 truncate max-w-[260px]">
+                    {editingContact.displayName}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={closeContactEditor}
+                  className="p-1 text-gray-400 hover:text-gray-600 hover:bg-gray-100 rounded-lg"
+                  disabled={savingContact}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 space-y-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Nome</label>
+                  <input
+                    type="text"
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                    autoFocus
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Email</label>
+                  <input
+                    type="email"
+                    value={editEmail}
+                    onChange={(e) => setEditEmail(e.target.value)}
+                    placeholder="opcional"
+                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-700 mb-1">Telefone</label>
+                  <input
+                    type="tel"
+                    value={editPhone}
+                    onChange={(e) => setEditPhone(e.target.value)}
+                    placeholder="+3519xxxxxxxx"
+                    className="w-full px-3 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                  />
+                  <p className="mt-1 text-[10px] text-gray-400">
+                    Preferir formato internacional (+351…). Se o jogador tiver login, Auth sincroniza.
+                  </p>
+                </div>
+                {contactMessage && (
+                  <div
+                    className={`text-xs rounded-lg px-3 py-2 ${
+                      contactMessage.type === 'success'
+                        ? 'bg-green-50 text-green-700'
+                        : 'bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {contactMessage.text}
+                  </div>
+                )}
+              </div>
+              <div className="px-4 py-3 border-t border-gray-100 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={closeContactEditor}
+                  disabled={savingContact}
+                  className="px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-100 rounded-lg"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={savePlayerContact}
+                  disabled={savingContact}
+                  className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 rounded-lg disabled:opacity-50"
+                >
+                  {savingContact ? 'A guardar…' : 'Guardar'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
   );
 
