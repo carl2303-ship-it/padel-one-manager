@@ -122,8 +122,15 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [clubId, setClubId] = useState<string | null>(null);
-  const [editingRule, setEditingRule] = useState<string | null>(null);
-  const [editValues, setEditValues] = useState<{ points: number; isActive: boolean; spendThreshold: number }>({ points: 0, isActive: true, spendThreshold: 10 });
+  const [showRuleForm, setShowRuleForm] = useState(false);
+  const [editingRule, setEditingRule] = useState<RewardRule | null>(null);
+  const [ruleForm, setRuleForm] = useState({
+    action_type: 'custom',
+    points: 10,
+    description: '',
+    spend_threshold: 10,
+    is_active: true,
+  });
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'rules' | 'catalog' | 'redemptions' | 'leaderboard'>('rules');
   const [searchTerm, setSearchTerm] = useState('');
@@ -326,27 +333,128 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     return { clubId, organizerId: null, useOrg: false };
   }
 
-  async function saveRule(ruleId: string) {
-    setSaving(true);
-    const { error } = await supabase
-      .from('reward_rules')
-      .update({
-        points: editValues.points,
-        is_active: editValues.isActive,
-        spend_threshold: editValues.spendThreshold,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', ruleId);
+  const DEFAULT_POINTS: Record<string, number> = {
+    create_game: 15, join_game: 10, submit_result: 5, confirm_result: 5,
+    tournament_played: 20, bar_spend: 5, first_game: 25, streak_3: 15, streak_7: 30, custom: 10,
+  };
 
-    if (error) {
-      alert('Erro ao guardar: ' + error.message);
+  function availableActionTypes(excludeRuleId?: string): string[] {
+    const used = new Set(
+      rules.filter(r => r.id !== excludeRuleId).map(r => r.action_type)
+    );
+    return Object.keys(ACTION_LABELS).filter(t => !used.has(t));
+  }
+
+  function openCreateRule() {
+    const available = availableActionTypes();
+    if (available.length === 0) {
+      alert('Todas as ações possíveis já têm regra neste âmbito. Edite ou apague uma existente.');
+      return;
+    }
+    const actionType = available.includes('custom') ? 'custom' : available[0];
+    setEditingRule(null);
+    setRuleForm({
+      action_type: actionType,
+      points: DEFAULT_POINTS[actionType] || 10,
+      description: ACTION_LABELS[actionType]?.description || '',
+      spend_threshold: 10,
+      is_active: true,
+    });
+    setShowRuleForm(true);
+  }
+
+  function openEditRule(rule: RewardRule) {
+    setEditingRule(rule);
+    setRuleForm({
+      action_type: rule.action_type,
+      points: rule.points,
+      description: rule.description || ACTION_LABELS[rule.action_type]?.description || '',
+      spend_threshold: rule.spend_threshold || 10,
+      is_active: rule.is_active,
+    });
+    setShowRuleForm(true);
+  }
+
+  function closeRuleForm() {
+    setShowRuleForm(false);
+    setEditingRule(null);
+  }
+
+  async function saveRuleForm() {
+    const scope = currentScopeIds();
+    if (scope.useOrg ? !scope.organizerId : !scope.clubId) {
+      alert(scope.useOrg
+        ? 'Sessão sem organizador — faça login novamente.'
+        : 'Escolha ou associe um clube antes de guardar a regra.');
+      return;
+    }
+    if (!ruleForm.action_type) {
+      alert('Escolha o tipo de ação.');
+      return;
+    }
+
+    const conflict = rules.find(
+      r => r.action_type === ruleForm.action_type && r.id !== editingRule?.id
+    );
+    if (conflict) {
+      alert('Já existe uma regra para esta ação neste âmbito.');
+      return;
+    }
+
+    setSaving(true);
+    const payload = {
+      action_type: ruleForm.action_type,
+      points: Math.max(0, ruleForm.points || 0),
+      description: ruleForm.description.trim() || null,
+      spend_threshold: ruleForm.action_type === 'bar_spend' ? Math.max(1, ruleForm.spend_threshold || 10) : null,
+      is_active: ruleForm.is_active,
+      updated_at: new Date().toISOString(),
+    };
+
+    if (editingRule) {
+      const { error } = await supabase
+        .from('reward_rules')
+        .update(payload)
+        .eq('id', editingRule.id);
+      if (error) {
+        alert('Erro ao guardar: ' + error.message);
+      } else {
+        setRules(prev => prev.map(r =>
+          r.id === editingRule.id ? { ...r, ...payload } : r
+        ));
+        closeRuleForm();
+      }
     } else {
-      setRules(prev => prev.map(r =>
-        r.id === ruleId
-          ? { ...r, points: editValues.points, is_active: editValues.isActive, spend_threshold: editValues.spendThreshold }
-          : r
-      ));
-      setEditingRule(null);
+      const { data, error } = await supabase
+        .from('reward_rules')
+        .insert({
+          ...payload,
+          club_id: scope.useOrg ? null : scope.clubId,
+          organizer_id: scope.useOrg ? scope.organizerId : null,
+        })
+        .select()
+        .single();
+      if (error) {
+        alert('Erro ao criar: ' + error.message);
+      } else if (data) {
+        setRules(prev => [...prev, data as RewardRule].sort((a, b) => a.action_type.localeCompare(b.action_type)));
+        closeRuleForm();
+      }
+    }
+    setSaving(false);
+  }
+
+  async function deleteRule(rule: RewardRule) {
+    if (!confirm(`Apagar a regra «${ACTION_LABELS[rule.action_type]?.label || rule.action_type}»? Esta ação não se pode desfazer.`)) {
+      return;
+    }
+    setSaving(true);
+    const { error } = await supabase.from('reward_rules').delete().eq('id', rule.id);
+    if (error) {
+      alert('Erro ao apagar: ' + error.message);
+    } else {
+      setRules(prev => prev.filter(r => r.id !== rule.id));
+      if (editingRule?.id === rule.id) closeRuleForm();
     }
     setSaving(false);
   }
@@ -366,22 +474,6 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     setSaving(false);
   }
 
-  async function setAllRulesActive(active: boolean) {
-    if (rules.length === 0) return;
-    setSaving(true);
-    const ids = rules.map(r => r.id);
-    const { error } = await supabase
-      .from('reward_rules')
-      .update({ is_active: active, updated_at: new Date().toISOString() })
-      .in('id', ids);
-    if (error) {
-      alert('Erro ao actualizar regras: ' + error.message);
-    } else {
-      setRules(prev => prev.map(r => ({ ...r, is_active: active })));
-    }
-    setSaving(false);
-  }
-
   async function createMissingRules() {
     const scope = currentScopeIds();
     if (scope.useOrg ? !scope.organizerId : !scope.clubId) {
@@ -392,25 +484,18 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     }
     setSaving(true);
 
-    const existingTypes = new Set(rules.map(r => r.action_type));
-    const missing = Object.keys(ACTION_LABELS).filter(t => !existingTypes.has(t));
-
+    const missing = availableActionTypes();
     if (missing.length === 0) {
       alert('Todas as regras já estão criadas!');
       setSaving(false);
       return;
     }
 
-    const defaults: Record<string, number> = {
-      create_game: 15, join_game: 10, submit_result: 5, confirm_result: 5,
-      tournament_played: 20, bar_spend: 5, first_game: 25, streak_3: 15, streak_7: 30, custom: 10,
-    };
-
     const inserts = missing.map(actionType => ({
       club_id: scope.useOrg ? null : scope.clubId,
       organizer_id: scope.useOrg ? scope.organizerId : null,
       action_type: actionType,
-      points: defaults[actionType] || 10,
+      points: DEFAULT_POINTS[actionType] || 10,
       description: ACTION_LABELS[actionType]?.description || '',
       spend_threshold: actionType === 'bar_spend' ? 10 : null,
       is_active: true,
@@ -724,6 +809,33 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
       {/* Rules Tab */}
       {activeTab === 'rules' && (
         <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-gray-500">
+              Crie, edite ou apague regras. O Player só lista as activas.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {availableActionTypes().length > 0 && rules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={createMissingRules}
+                  disabled={saving || !!loadError}
+                  className="px-3 py-2 bg-gray-100 text-gray-700 rounded-lg text-sm font-medium hover:bg-gray-200 disabled:opacity-50"
+                >
+                  Criar em falta ({availableActionTypes().length})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={openCreateRule}
+                disabled={saving || !!loadError}
+                className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-lg text-sm font-medium hover:bg-amber-700 disabled:opacity-50"
+              >
+                <Plus className="w-4 h-4" />
+                Adicionar regra
+              </button>
+            </div>
+          </div>
+
           {rules.length === 0 ? (
             <div className="bg-white rounded-xl border border-gray-200 p-8 text-center">
               <Gift className="w-12 h-12 text-gray-300 mx-auto mb-4" />
@@ -731,63 +843,32 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
               <p className="text-sm text-gray-400 mb-4">
                 {loadError
                   ? 'Resolva o erro acima para carregar ou criar regras.'
-                  : 'Crie as regras padrão para começar a atribuir pontos'}
+                  : 'Adicione uma regra ou crie o conjunto padrão'}
               </p>
               {!loadError && (
-                <button
-                  onClick={createMissingRules}
-                  disabled={saving}
-                  className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition-colors disabled:opacity-50"
-                >
-                  {saving ? 'A criar...' : '✨ Criar regras padrão'}
-                </button>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    onClick={openCreateRule}
+                    disabled={saving}
+                    className="px-6 py-2.5 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 transition-colors disabled:opacity-50"
+                  >
+                    Adicionar regra
+                  </button>
+                  <button
+                    onClick={createMissingRules}
+                    disabled={saving}
+                    className="px-6 py-2.5 bg-white border border-gray-200 text-gray-700 rounded-lg text-sm font-semibold hover:bg-gray-50 transition-colors disabled:opacity-50"
+                  >
+                    Criar regras padrão
+                  </button>
+                </div>
               )}
             </div>
           ) : (
             <>
-              <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-xl p-3">
-                <p className="text-xs text-gray-500">
-                  {rules.filter(r => r.is_active).length}/{rules.length} activas — o Player só mostra regras activas
-                </p>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setAllRulesActive(true)}
-                    disabled={saving}
-                    className="px-3 py-1.5 bg-green-600 text-white rounded-lg text-xs font-medium hover:bg-green-700 disabled:opacity-50"
-                  >
-                    Ativar todas
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAllRulesActive(false)}
-                    disabled={saving}
-                    className="px-3 py-1.5 bg-gray-200 text-gray-700 rounded-lg text-xs font-medium hover:bg-gray-300 disabled:opacity-50"
-                  >
-                    Desativar todas
-                  </button>
-                </div>
-              </div>
-
-              {Object.keys(ACTION_LABELS).filter(t => !rules.some(r => r.action_type === t)).length > 0 && (
-                <div className="flex items-center justify-between bg-amber-50 border border-amber-200 rounded-xl p-3 mb-3">
-                  <p className="text-sm text-amber-700">
-                    <AlertCircle className="w-4 h-4 inline mr-1" />
-                    Existem {Object.keys(ACTION_LABELS).filter(t => !rules.some(r => r.action_type === t)).length} regras por criar
-                  </p>
-                  <button
-                    onClick={createMissingRules}
-                    disabled={saving}
-                    className="px-3 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-medium hover:bg-amber-700 disabled:opacity-50"
-                  >
-                    Criar
-                  </button>
-                </div>
-              )}
-
               {rules.map(rule => {
                 const actionInfo = ACTION_LABELS[rule.action_type] || { label: rule.action_type, icon: <Gift className="w-4 h-4" />, description: '' };
-                const isEditing = editingRule === rule.id;
+                const displayDescription = rule.description || actionInfo.description;
 
                 return (
                   <div
@@ -801,97 +882,169 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                         </div>
                         <div className="min-w-0">
                           <p className="font-medium text-gray-900 text-sm">{actionInfo.label}</p>
-                          <p className="text-xs text-gray-400">{actionInfo.description}</p>
+                          <p className="text-xs text-gray-400">{displayDescription}</p>
                         </div>
                       </div>
 
-                      {isEditing ? (
-                        <div className="flex items-center gap-3 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <label className="text-xs text-gray-500">Pontos:</label>
-                            <input
-                              type="number"
-                              min="0"
-                              max="1000"
-                              value={editValues.points}
-                              onChange={e => setEditValues(prev => ({ ...prev, points: parseInt(e.target.value) || 0 }))}
-                              className="w-20 text-center py-1 border border-gray-200 rounded-lg text-sm font-bold focus:ring-2 focus:ring-amber-500"
-                            />
-                          </div>
-                          {rule.action_type === 'bar_spend' && (
-                            <div className="flex items-center gap-2">
-                              <label className="text-xs text-gray-500">Por cada:</label>
-                              <input
-                                type="number"
-                                min="1"
-                                value={editValues.spendThreshold}
-                                onChange={e => setEditValues(prev => ({ ...prev, spendThreshold: parseInt(e.target.value) || 10 }))}
-                                className="w-16 text-center py-1 border border-gray-200 rounded-lg text-sm"
-                              />
-                              <span className="text-xs text-gray-400">€</span>
-                            </div>
+                      <div className="flex items-center gap-2">
+                        <div className="text-right mr-1">
+                          <span className="text-xl font-bold text-amber-600">{rule.points}</span>
+                          <span className="text-xs text-gray-400 ml-1">pts</span>
+                          {rule.action_type === 'bar_spend' && rule.spend_threshold && (
+                            <p className="text-[10px] text-gray-400">por cada {rule.spend_threshold}€</p>
                           )}
-                          <label className="flex items-center gap-1.5 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={editValues.isActive}
-                              onChange={e => setEditValues(prev => ({ ...prev, isActive: e.target.checked }))}
-                              className="w-4 h-4 text-amber-600 rounded"
-                            />
-                            <span className="text-xs text-gray-500">Ativo</span>
-                          </label>
-                          <button
-                            onClick={() => saveRule(rule.id)}
-                            disabled={saving}
-                            className="p-1.5 bg-green-500 text-white rounded-lg hover:bg-green-600 disabled:opacity-50"
-                          >
-                            <Check className="w-4 h-4" />
-                          </button>
-                          <button
-                            onClick={() => setEditingRule(null)}
-                            className="p-1.5 bg-gray-200 text-gray-600 rounded-lg hover:bg-gray-300"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
                         </div>
-                      ) : (
-                        <div className="flex items-center gap-3">
-                          <div className="text-right">
-                            <span className="text-xl font-bold text-amber-600">{rule.points}</span>
-                            <span className="text-xs text-gray-400 ml-1">pts</span>
-                            {rule.action_type === 'bar_spend' && rule.spend_threshold && (
-                              <p className="text-[10px] text-gray-400">por cada {rule.spend_threshold}€</p>
-                            )}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => toggleRuleActive(rule)}
-                            disabled={saving}
-                            className={`px-2 py-0.5 rounded-full text-xs font-medium transition-colors disabled:opacity-50 ${
-                              rule.is_active
-                                ? 'bg-green-100 text-green-700 hover:bg-green-200'
-                                : 'bg-red-100 text-red-700 hover:bg-red-200'
-                            }`}
-                            title={rule.is_active ? 'Clique para desativar' : 'Clique para ativar'}
-                          >
-                            {rule.is_active ? 'Ativo' : 'Inativo'}
-                          </button>
-                          <button
-                            onClick={() => {
-                              setEditingRule(rule.id);
-                              setEditValues({ points: rule.points, isActive: rule.is_active, spendThreshold: rule.spend_threshold || 10 });
-                            }}
-                            className="p-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => toggleRuleActive(rule)}
+                          disabled={saving}
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium transition-colors disabled:opacity-50 ${
+                            rule.is_active
+                              ? 'bg-green-100 text-green-700 hover:bg-green-200'
+                              : 'bg-red-100 text-red-700 hover:bg-red-200'
+                          }`}
+                          title={rule.is_active ? 'Desativar' : 'Ativar'}
+                        >
+                          {rule.is_active ? 'Ativo' : 'Inativo'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditRule(rule)}
+                          className="p-1.5 bg-gray-100 text-gray-600 rounded-lg hover:bg-gray-200"
+                          title="Editar"
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteRule(rule)}
+                          disabled={saving}
+                          className="p-1.5 bg-gray-100 text-gray-500 rounded-lg hover:bg-red-100 hover:text-red-600 disabled:opacity-50"
+                          title="Apagar"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 );
               })}
             </>
+          )}
+
+          {showRuleForm && (
+            <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={closeRuleForm}>
+              <div className="bg-white rounded-2xl w-full max-w-lg shadow-xl" onClick={e => e.stopPropagation()}>
+                <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+                  <h3 className="text-lg font-bold text-gray-900">
+                    {editingRule ? 'Editar regra' : 'Nova regra'}
+                  </h3>
+                  <button type="button" onClick={closeRuleForm} className="p-1 hover:bg-gray-100 rounded-lg">
+                    <X className="w-5 h-5 text-gray-500" />
+                  </button>
+                </div>
+                <div className="p-5 space-y-4">
+                  <div>
+                    <label className="text-sm font-medium text-gray-700 block mb-1">Ação *</label>
+                    <select
+                      value={ruleForm.action_type}
+                      onChange={e => {
+                        const actionType = e.target.value;
+                        setRuleForm(prev => ({
+                          ...prev,
+                          action_type: actionType,
+                          points: prev.points || DEFAULT_POINTS[actionType] || 10,
+                          description: prev.description || ACTION_LABELS[actionType]?.description || '',
+                        }));
+                      }}
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                    >
+                      {(editingRule
+                        ? [ruleForm.action_type, ...availableActionTypes(editingRule.id).filter(t => t !== ruleForm.action_type)]
+                        : availableActionTypes()
+                      ).map(type => (
+                        <option key={type} value={type}>
+                          {ACTION_LABELS[type]?.label || type}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-sm font-medium text-gray-700 block mb-1">Descrição (texto no Player)</label>
+                    <textarea
+                      value={ruleForm.description}
+                      onChange={e => setRuleForm(prev => ({ ...prev, description: e.target.value }))}
+                      rows={2}
+                      placeholder="Ex: Pontos ao participar num torneio"
+                      className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="text-sm font-medium text-gray-700 block mb-1">Pontos *</label>
+                      <input
+                        type="number"
+                        min="0"
+                        max="1000"
+                        value={ruleForm.points}
+                        onChange={e => setRuleForm(prev => ({ ...prev, points: parseInt(e.target.value) || 0 }))}
+                        className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                      />
+                    </div>
+                    {ruleForm.action_type === 'bar_spend' && (
+                      <div>
+                        <label className="text-sm font-medium text-gray-700 block mb-1">Por cada (€)</label>
+                        <input
+                          type="number"
+                          min="1"
+                          value={ruleForm.spend_threshold}
+                          onChange={e => setRuleForm(prev => ({ ...prev, spend_threshold: parseInt(e.target.value) || 10 }))}
+                          className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:ring-2 focus:ring-amber-500"
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={ruleForm.is_active}
+                      onChange={e => setRuleForm(prev => ({ ...prev, is_active: e.target.checked }))}
+                      className="w-4 h-4 text-amber-600 rounded"
+                    />
+                    <span className="text-sm text-gray-700">Activa (visível / atribui pontos)</span>
+                  </label>
+                </div>
+                <div className="p-5 border-t border-gray-100 flex flex-wrap gap-3 justify-between">
+                  {editingRule ? (
+                    <button
+                      type="button"
+                      onClick={() => deleteRule(editingRule)}
+                      disabled={saving}
+                      className="px-4 py-2 text-red-600 hover:bg-red-50 rounded-lg text-sm font-medium disabled:opacity-50"
+                    >
+                      Apagar
+                    </button>
+                  ) : <span />}
+                  <div className="flex gap-3 ml-auto">
+                    <button
+                      type="button"
+                      onClick={closeRuleForm}
+                      className="px-4 py-2 bg-gray-100 text-gray-600 rounded-lg text-sm font-medium hover:bg-gray-200"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={saveRuleForm}
+                      disabled={saving || !ruleForm.action_type}
+                      className="px-6 py-2 bg-amber-600 text-white rounded-lg text-sm font-semibold hover:bg-amber-700 disabled:opacity-50"
+                    >
+                      {saving ? 'A guardar...' : editingRule ? 'Guardar alterações' : 'Criar regra'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
         </div>
       )}
