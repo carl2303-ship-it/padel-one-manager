@@ -122,6 +122,7 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [clubId, setClubId] = useState<string | null>(null);
+  const [clubName, setClubName] = useState<string | null>(null);
   const [showRuleForm, setShowRuleForm] = useState(false);
   const [editingRule, setEditingRule] = useState<RewardRule | null>(null);
   const [ruleForm, setRuleForm] = useState({
@@ -209,6 +210,7 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
     if (useOrg) {
       oid = effectiveUserId;
       setClubId(null);
+      setClubName(null);
     } else if (organizerMode && scopeKind === 'club') {
       // Super-admin managing a club programme (e.g. APC)
       if (!selectedClubId) {
@@ -218,10 +220,11 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
       }
       cid = selectedClubId;
       setClubId(cid);
+      setClubName(scopeClubs.find(c => c.id === cid)?.name ?? null);
     } else {
       const { data: clubs, error: clubsError } = await supabase
         .from('clubs')
-        .select('id')
+        .select('id, name')
         .eq('owner_id', effectiveUserId)
         .limit(1);
 
@@ -239,6 +242,7 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
 
       cid = clubs[0].id;
       setClubId(cid);
+      setClubName(clubs[0].name ?? null);
     }
 
     const scopeFilter = (q: any) =>
@@ -1052,6 +1056,23 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
       {/* Catalog Tab */}
       {activeTab === 'catalog' && (
         <div className="space-y-4">
+          <div className={`rounded-xl border p-3 text-sm ${usingOrganizerScope ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+            {usingOrganizerScope ? (
+              <>
+                <p className="font-semibold">🏆 Âmbito: Organizador (a tua conta)</p>
+                <p className="text-xs mt-0.5 opacity-90">
+                  No Player, estas recompensas aparecem com o <strong>logo e o nome do organizador</strong>. O jogador deve pedir o prémio a ti (organizador), não a um clube.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="font-semibold">🏢 Âmbito: Clube{clubName ? ` — ${clubName}` : ''}</p>
+                <p className="text-xs mt-0.5 opacity-90">
+                  No Player, estas recompensas aparecem com o <strong>logo e o nome do clube</strong>. O jogador deve pedir o prémio no balcão/receção deste clube.
+                </p>
+              </>
+            )}
+          </div>
           <div className="flex items-center justify-between">
             <p className="text-sm text-gray-500">Defina as recompensas que os jogadores podem resgatar com os seus pontos</p>
             <button
@@ -1157,6 +1178,11 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                   </button>
                 </div>
                 <div className="p-5 space-y-4">
+                  <div className={`rounded-lg border px-3 py-2 text-xs ${usingOrganizerScope ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-blue-50 border-blue-200 text-blue-900'}`}>
+                    {usingOrganizerScope
+                      ? '🏆 Esta recompensa será do ORGANIZADOR (a tua conta). O jogador verá o teu logo/nome e pedir-te-á o prémio.'
+                      : `🏢 Esta recompensa será do CLUBE${clubName ? ` ${clubName}` : ''}. O jogador verá o logo/nome do clube e pedirá o prémio no clube.`}
+                  </div>
                   <div>
                     <label className="text-sm font-medium text-gray-700 block mb-1">Título *</label>
                     <input
