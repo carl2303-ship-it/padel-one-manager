@@ -1083,7 +1083,7 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                     className={`bg-white rounded-xl border ${item.is_active ? 'border-gray-200' : 'border-gray-100 opacity-60'} overflow-hidden transition-all hover:shadow-md`}
                   >
                     {item.image_url && (
-                      <div className="h-32 bg-gray-100 overflow-hidden">
+                      <div className="aspect-[4/5] bg-gray-100 overflow-hidden">
                         <img src={item.image_url} alt={item.title} className="w-full h-full object-cover" />
                       </div>
                     )}
@@ -1225,16 +1225,16 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
                     </div>
                   </div>
                   <div>
-                    <label className="text-sm font-medium text-gray-700 block mb-1">Imagem (opcional)</label>
+                    <label className="text-sm font-medium text-gray-700 block mb-1">Imagem (opcional) — formato vertical 4:5, como no Marketplace</label>
                     <div className="flex items-start gap-3">
                       {catalogForm.image_url ? (
                         <img
                           src={catalogForm.image_url}
                           alt="Pré-visualização"
-                          className="w-20 h-20 rounded-lg object-cover border border-gray-100"
+                          className="w-20 aspect-[4/5] rounded-lg object-cover border border-gray-100"
                         />
                       ) : (
-                        <div className="w-20 h-20 rounded-lg bg-gray-50 border border-dashed border-gray-200 flex items-center justify-center">
+                        <div className="w-20 aspect-[4/5] rounded-lg bg-gray-50 border border-dashed border-gray-200 flex items-center justify-center">
                           <ImageIcon className="w-6 h-6 text-gray-300" />
                         </div>
                       )}
