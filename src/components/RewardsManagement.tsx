@@ -614,25 +614,13 @@ export default function RewardsManagement({ staffClubOwnerId, organizerMode = fa
       .update(updateData)
       .eq('id', redemptionId);
 
-    if (error) alert('Erro: ' + error.message);
-    else {
-      setRedemptions(prev => prev.map(r => r.id === redemptionId ? { ...r, status: newStatus } : r));
-
-      // If cancelled, refund points
-      if (newStatus === 'cancelled') {
-        const redemption = redemptions.find(r => r.id === redemptionId);
-        if (redemption) {
-          const scope = currentScopeIds();
-          await supabase.rpc('award_reward_points', {
-            p_player_account_id: redemption.player_account_id,
-            p_club_id: scope.useOrg ? null : scope.clubId,
-            p_action_type: 'custom',
-            p_custom_description: 'Reembolso: resgate cancelado',
-            p_organizer_id: scope.useOrg ? scope.organizerId : null,
-          });
-        }
-      }
+    if (error) {
+      alert('Erro: ' + error.message);
+      return;
     }
+    setRedemptions(prev => prev.map(r => r.id === redemptionId ? { ...r, status: newStatus } : r));
+    // O reembolso é feito no servidor (trigger reward_redemption_cancel_refund); recarregar saldos.
+    if (newStatus === 'cancelled') await loadData();
   }
 
   function openEditCatalog(item: CatalogItem) {
